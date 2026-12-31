@@ -39,15 +39,18 @@ function prepare(t, q) {
 }
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-let over = null, overKey = ''; // everything above the rain, drawn once for a view so that playing is light
+// Roads, coasts and names are drawn once, on a canvas wider than the map, and then only moved along
+// with it, so that playing and dragging are light and the names stay where they are.
+const WIDE = 1.7;
+let over = null, drawn = null; // drawn: the view it was drawn for
 
 function overlay(d, g, colors, dark) {
-  const { surface, ink, ink2 } = colors, { size, dpr, s, m, half } = g, { x, y, cos, sin } = d.view;
+  const { surface, ink } = colors, { dpr, s, half } = g, { x, y, cos, sin } = d.view, size = g.size * WIDE, m = size / 2;
   over ??= document.createElement('canvas'); over.width = over.height = Math.round(size * dpr);
   const c = over.getContext('2d'), wide = half > 20;
   const flat = () => c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const at = (i, j) => [m + s * ((i - x) * cos + (j - y) * sin), m + s * ((i - x) * sin - (j - y) * cos)];
-  c.lineJoin = c.lineCap = 'round'; g.turn(c);
+  c.lineJoin = c.lineCap = 'round'; g.turn(c, m);
   const road = dark ? '#d28e05' : '#f2a600', edge = dark ? '#191919' : '#5a3d00';
   const zoom = wide ? 1 : half > 8 ? 1.5 : 2.1;
   // [layer, width, color, casing width, casing color, opacity]
@@ -61,7 +64,8 @@ function overlay(d, g, colors, dark) {
   }
   c.globalAlpha = 1; flat();
 
-  const taken = [[m - 11, m - 11, m + 11, m + 11], [0, size - 32, 100, size], [size - 44, 0, size, 84]];
+  const e = (size - g.size) / 2; // the edge of the map itself
+  const taken = [[m - 11, m - 11, m + 11, m + 11], [e, size - e - 32, e + 100, size - e], [size - e - 44, e, size - e, e + 84]];
   const free = (r) => r[0] > 2 && r[2] < size - 2 && r[1] > 2 && r[3] < size - 2 && !taken.some((t) => r[0] < t[2] + 3 && r[2] > t[0] - 3 && r[1] < t[3] + 2 && r[3] > t[1] - 2);
   const label = (t, tx, ty) => { c.lineWidth = 3.5; c.strokeStyle = surface; c.strokeText(t, tx, ty); c.fillStyle = ink; c.fillText(t, tx, ty); };
   const towns = d.base.flatMap((t) => t.towns).sort((a, b) => b[3] - a[3]), refs = d.base.flatMap((t) => t.refs);
@@ -79,16 +83,16 @@ function overlay(d, g, colors, dark) {
       label(name, spot[0], py + 4);
     }
   };
-  const many = Math.round(size / 40);
-  place(towns.slice(0, 60), many);
+  const many = Math.round(g.size / 40 * WIDE ** 2);
+  place(towns.slice(0, 100), many);
   // Road numbers: interstates first, then US and state routes
   c.font = `600 10px ${FONT}`; c.textAlign = 'center';
   const order = (r) => (r[0] === 'I' ? 0 : r[0] === 'U' ? 1 : 2), shown = [];
-  let left = Math.round(size / 24);
+  let left = Math.round(g.size / 24 * WIDE ** 2);
   for (const [r, i, j] of refs.sort((a, b) => order(a[0]) - order(b[0]))) {
     if (!left) break;
     const [px, py] = at(i, j), w = c.measureText(r).width / 2 + 4, box = [px - w, py - 7, px + w, py + 7];
-    if (shown.some(([q, a, b]) => q === r && Math.hypot(a - px, b - py) < size / 2.5) || !free(box)) continue;
+    if (shown.some(([q, a, b]) => q === r && Math.hypot(a - px, b - py) < g.size / 2.5) || !free(box)) continue;
     taken.push(box); shown.push([r, px, py]); left--;
     c.beginPath(); c.roundRect(px - w, py - 7, 2 * w, 14, 4); c.fillStyle = surface; c.fill(); c.lineWidth = 1; c.strokeStyle = road; c.stroke();
     c.fillStyle = ink; c.fillText(r, px, py + 3.5);
@@ -96,22 +100,27 @@ function overlay(d, g, colors, dark) {
   c.textAlign = 'left';
   place(towns, many);
 
+}
+
+/** The mark in the middle and the scale. */
+function marks(c, d, g, { surface, ink, ink2 }) {
+  const { size, m, s, dpr } = g; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.lineCap = 'round'; c.lineJoin = 'round';
   for (const [r, w, col] of [[8, 5, surface], [8, 2.5, ink]]) { c.beginPath(); c.arc(m, m, r, 0, 7); c.lineWidth = w; c.strokeStyle = col; c.stroke(); }
   c.beginPath(); c.arc(m, m, 2.5, 0, 7); c.fillStyle = ink; c.fill();
-  const km = wide ? 50 : half > 8 ? 20 : 10, bar = km * 1e3 / d.grid.dx * s;
+  const long = (km) => km * 1e3 / d.grid.dx * s, km = [50, 20, 10].find((k) => long(k) <= size * 0.35) ?? 5, bar = long(km);
   for (const [w, col] of [[5, surface], [2, ink2]]) { c.lineWidth = w; c.strokeStyle = col; c.beginPath(); c.moveTo(10, size - 10); c.lineTo(10 + bar, size - 10); c.stroke(); }
-  c.font = `12px ${FONT}`; label(`${km} km`, 10, size - 16);
+  c.font = `12px ${FONT}`; c.lineWidth = 3.5; c.strokeStyle = surface; c.strokeText(`${km} km`, 10, size - 16); c.fillStyle = ink; c.fillText(`${km} km`, 10, size - 16);
 }
 
 // Returns whether some of the values are missing.
-// d: {key, view (mapView), half, values (mm in view.box, -1 where missing), base (tiles), grid, unit, one}
+// d: {view (mapView), half, moving, values (mm in box, -1 where missing), box, base (tiles), grid, unit, one}
 export function drawMap(canvas, legend, d) {
   const css = getComputedStyle(canvas), color = (n) => css.getPropertyValue(n).trim();
   const dark = matchMedia('(prefers-color-scheme: dark)').matches, ramp = dark ? DARK : LIGHT;
   const colors = { surface: color('--surface'), ink: color('--ink'), ink2: color('--ink2') };
-  const size = canvas.clientWidth || 340, dpr = window.devicePixelRatio || 1, { x, y, cos, sin, box } = d.view;
+  const size = canvas.clientWidth || 340, dpr = window.devicePixelRatio || 1, { x, y, cos, sin } = d.view, { box } = d, see = d.view.box;
   const g = { size, dpr, half: d.half, s: size / (2 * d.half), m: size / 2 };
-  g.turn = (c) => { c.setTransform(dpr, 0, 0, dpr, 0, 0); c.transform(cos * g.s, sin * g.s, sin * g.s, -cos * g.s, g.m - g.s * (x * cos + y * sin), g.m - g.s * (x * sin - y * cos)); };
+  g.turn = (c, m = g.m) => { c.setTransform(dpr, 0, 0, dpr, 0, 0); c.transform(cos * g.s, sin * g.s, sin * g.s, -cos * g.s, m - g.s * (x * cos + y * sin), m - g.s * (x * sin - y * cos)); };
   const px = Math.round(size * dpr); if (canvas.width !== px) canvas.width = canvas.height = px;
   const c = canvas.getContext('2d');
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = colors.surface; c.fillRect(0, 0, px, px);
@@ -119,15 +128,27 @@ export function drawMap(canvas, legend, d) {
   const bins = SCALES[d.unit][d.one ? 'one' : 'total'], per = d.unit === 'in' ? 1 / 25.4 : 1;
   let gaps = false; const blank = color('--grid');
   g.turn(c);
-  for (let j = 0; j < box.h; j++) for (let i = 0; i < box.w; i++) {
+  const i0 = Math.max(0, see.i0 - box.i0), i1 = Math.min(box.w, see.i0 + see.w - box.i0), j0 = Math.max(0, see.j0 - box.j0), j1 = Math.min(box.h, see.j0 + see.h - box.j0);
+  for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
     const v = d.values[j * box.w + i] * per; if (v < 0) { gaps = true; c.fillStyle = blank; c.fillRect(box.i0 + i - 0.53, box.j0 + j - 0.53, 1.06, 1.06); continue; }
     let k = -1; while (k < bins.length - 1 && v >= bins[k + 1]) k++;
     if (k < 0) continue;
     c.fillStyle = ramp[k]; c.fillRect(box.i0 + i - 0.53, box.j0 + j - 0.53, 1.06, 1.06); // a little over, to hide seams
   }
-  const key = [d.key, x, y, size, dpr, dark, d.half, d.base.length].join();
-  if (key !== overKey) { overlay(d, g, colors, dark); overKey = key; }
-  c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(over, 0, 0);
+  // From the wide canvas to the map: moved, turned (north turns a little from place to place) and scaled
+  const fit = () => {
+    const o = drawn, z = g.s / o.s, a = x - o.x, b = y - o.y, turn = [cos * o.cos + sin * o.sin, sin * o.cos - cos * o.sin];
+    return { z, turn, e: g.m - g.s * (a * cos + b * sin), f: g.m - g.s * (a * sin - b * cos) };
+  };
+  const key = [size, dpr, dark].join();
+  let t = drawn?.key === key && drawn.base === d.base ? fit() : null;
+  const reach = t && size * WIDE / 2 * t.z - 6; // how far the wide canvas goes from its middle
+  if (!t || t.z < 0.7 || t.z > 1.5 || (!d.moving && Math.abs(t.z - 1) > 1e-6) || Math.max(Math.abs(t.e - g.m), Math.abs(t.f - g.m)) + size / 2 > reach) {
+    overlay(d, g, colors, dark); drawn = { key, base: d.base, x, y, cos, sin, s: g.s }; t = fit();
+  }
+  c.setTransform(t.z * t.turn[0], t.z * t.turn[1], -t.z * t.turn[1], t.z * t.turn[0], t.e * dpr, t.f * dpr);
+  c.drawImage(over, -over.width / 2, -over.height / 2);
+  marks(c, d, g, colors);
 
   const lk = `${d.unit}${d.one}${dark}`; if (legend.dataset.key === lk) return gaps; legend.dataset.key = lk;
   legend.replaceChildren(...bins.map((b, k) => {

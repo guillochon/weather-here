@@ -1,4 +1,4 @@
-import { nearest, mapView } from './lib/grid.js';
+import { nearest, mapView, fromGrid } from './lib/grid.js';
 import { newestRun, runTime, HOURS } from './lib/noaa.js';
 import { latest, rainAt, rainIn } from './lib/tiles.js';
 import { drawMap, loadBase, HALF, ZOOMS } from './map.js';
@@ -13,7 +13,7 @@ const UNITS = {
   in: { name: 'inches', per: 1 / 25.4, fmt: (x) => `${(x / 25.4).toFixed(2)} in` },
 };
 let unit = /^en-US\b/i.test(navigator.language) ? 'in' : 'mm';
-// What is on show: {place, point, grid, run: {start, rain, maps}, past: {end, rain, maps} or null, base}
+// What is on show: {place, point, grid, run: {start, rain, maps}, past: {end, rain, maps} or null, box (of the maps), base}
 // and, put together by join(): {start, split, from, rain, maps, total}
 let shown = null;
 let token = 0;         // the newest request; answers to older ones are dropped
@@ -22,7 +22,11 @@ let direct = null;     // run read straight from NOAA, once the user asked for i
 let worker = null;
 let loaded = 0;        // when the forecast was looked up
 let head = null;       // moves the tracking line in the charts
-let zoom = 0;
+let half = HALF;       // grid spacings from the middle of the map to its edge
+let moving = false;    // the map is being dragged or zoomed
+let peak = {};         // the scales of the charts do not shrink meanwhile
+let fromDevice = false; // the place came from the device: it stays out of the link
+const WIDE = 45, NONE = []; // half the side of the area that is loaded once the map moves
 let name = 'Downtown San Diego'; // of the place in the fields, if it has one
 
 document.querySelector(`#units input[value=${unit}]`).checked = true;
@@ -89,7 +93,8 @@ function join() {
   const { run, past } = shown, start = past ? past.end - past.rain.length * HOUR : run.start, split = past ? past.rain.length : 0;
   const shift = Math.round((run.start - start) / HOUR), n = Math.max(split, shift + run.rain.length);
   const row = (a, b) => Array.from({ length: n }, (_, k) => (k < split ? a?.[k] : b?.[k - shift]) ?? null);
-  Object.assign(shown, { start, split, rain: row(past?.rain, run.rain), maps: row(past?.maps, run.maps), sum: null });
+  Object.assign(shown, { start, split, rain: row(past?.rain, run.rain), maps: row(past?.maps, run.maps) });
+  if (!moving) shown.sum = null;
   shown.from = split || Math.max(0, Math.min(n, Math.floor((Date.now() - start) / HOUR))); // where "still to come" begins
   shown.total = running(shown.rain, split);
 }
@@ -98,14 +103,64 @@ function join() {
 async function fillMap(id) {
   const s = shown, { box } = mapView(s.grid, s.place.lat, s.place.lon, HALF);
   const [run, past] = await Promise.allSettled([rainIn(info.grid, runSet(), box), s.past ? rainIn(info.grid, info.past, box) : null]);
-  if (run.value) s.run.maps = run.value; else s.mapFailed = true;
+  if (id !== token || s.box) return; // widen() may have been faster
+  if (run.value) { s.run.maps = run.value; s.box = box; } else s.mapFailed = true;
   if (past.value) s.past.maps = past.value;
-  if (id === token) { join(); renderHour(); }
+  s.sum = null; refresh();
 }
 async function fillBase(id) {
   const s = shown;
-  try { s.base = await loadBase(s.grid, mapView(s.grid, s.place.lat, s.place.lon, HALF).box); } catch { s.baseFailed = true; }
+  try { const b = await loadBase(s.grid, mapView(s.grid, s.place.lat, s.place.lon, HALF).box); s.base ??= b; } catch { s.baseFailed = true; }
   if (id === token) renderHour();
+}
+
+const within = (a, b) => a.i0 >= b.i0 && a.j0 >= b.j0 && a.i0 + a.w <= b.i0 + b.w && a.j0 + a.h <= b.j0 + b.h;
+const around = (s, r) => mapView(s.grid, s.place.lat, s.place.lon, r).box;
+/** Load a wider area around the place, when the map comes near the edge of what is there. */
+async function widen() {
+  const s = shown;
+  if (!s || s.widening || s.direct || (s.box && within(around(s, HALF + 8), s.box))) return;
+  s.widening = true;
+  const box = around(s, WIDE);
+  try {
+    const [run, past, base] = await Promise.all([rainIn(info.grid, runSet(), box), s.past ? rainIn(info.grid, info.past, box) : null, loadBase(s.grid, box).catch(() => null)]);
+    if (s !== shown) return;
+    s.run.maps = run; if (s.past) s.past.maps = past; if (base) s.base = base;
+    s.box = box; s.sum = null; s.mapFailed = false; s.widening = false;
+    refresh(); widen(); // it may have moved on meanwhile
+  } catch (e) {
+    if (s !== shown) return;
+    if (e.status === 404) { info = null; load(); return; } // a newer one was published since: start again with that, here
+    s.widening = false; s.mapFailed = true; renderHour();
+  }
+}
+
+/** The hourly rain at the place, from what the map has. False when the map does not have it. */
+function take() {
+  const { box, point, run, past } = shown;
+  if (!box || !run.maps || (past && !past.maps)) return false;
+  const i = point.i - box.i0, j = point.j - box.j0;
+  if (i < 0 || j < 0 || i >= box.w || j >= box.h) return false;
+  const at = (maps) => maps.map((m) => { const x = m ? m[j * box.w + i] : -1; return x < 0 ? null : x; });
+  run.rain = at(run.maps); if (past) past.rain = at(past.maps);
+  return true;
+}
+/** After the place or the maps changed. */
+function refresh() {
+  const known = take() || !shown.moved;
+  $('result').classList.toggle('wait', !known);
+  if (known) render(); else { join(); whereabouts(); renderHour(); }
+}
+
+/** Move the map's middle, and with it the place, by some pixels. */
+function moveBy(dx, dy) {
+  const s = shown, v = mapView(s.grid, s.place.lat, s.place.lon, HALF), per = 2 * half / ($('map').clientWidth || 340), e = -dx * per, n = dy * per;
+  const x = Math.max(0, Math.min(s.grid.nx - 1, v.x + e * v.cos - n * v.sin)), y = Math.max(0, Math.min(s.grid.ny - 1, v.y + e * v.sin + n * v.cos));
+  const { lat, lon } = fromGrid(s.grid, x, y);
+  if (name || $('address').value) { name = ''; address.clear(); $('address').value = ''; }
+  s.place = { lat, lon, name: '' }; s.point = nearest(s.grid, lat, lon); s.moved = true;
+  $('lat').value = lat.toFixed(4); $('lon').value = lon.toFixed(4);
+  refresh(); widen();
 }
 
 /** The rain on the map from hour a to hour b, -1 where nothing is known. */
@@ -139,12 +194,13 @@ function renderHour() {
     here = `${rain[k] === null ? (k < split ? 'not measured' : 'missing') : u.fmt(rain[k])} this hour, ${total[k] === null ? 'total not known' : `${u.fmt(total[k])} ${k < split ? 'fell so far' : 'total by then'}`}`;
   }
   $('hourname').textContent = title; $('here').textContent = here;
-  const ready = shown.maps.some(Boolean);
+  if ($('result').classList.contains('wait')) $('here').textContent = 'Loading…';
+  const ready = !!shown.box && shown.maps.some(Boolean);
   let note = shown.mapFailed ? 'The map could not be loaded. Press Show to try again.' : shown.baseFailed ? 'Roads and borders could not be loaded.' : '';
   $('map').classList.toggle('old', !ready);
   if (ready) {
-    $('map').setAttribute('aria-label', `Map of the rain within about ${ZOOMS[zoom] * 3} km. ${title}. At the marker: ${here}.`);
-    const gaps = drawMap($('map'), $('legend'), { key: `${shown.place.lat},${shown.place.lon}`, view: mapView(shown.grid, shown.place.lat, shown.place.lon, HALF), half: ZOOMS[zoom], values: field(a, b), base: shown.base || [], grid: shown.grid, unit, one: m === 'hour' });
+    $('map').setAttribute('aria-label', `Map of the rain within about ${Math.round(half * 3)} km. The arrow keys move it. ${title}. At the marker: ${here}.`);
+    const gaps = drawMap($('map'), $('legend'), { view: mapView(shown.grid, shown.place.lat, shown.place.lon, HALF), half, moving, values: field(a, b), box: shown.box, base: shown.base || NONE, grid: shown.grid, unit, one: m === 'hour' });
     if (gaps && !note) note = b < split ? 'Gray: out of reach of the radars and gauges.' : 'Gray: missing.';
   }
   $('mapnote').textContent = note;
@@ -201,35 +257,40 @@ function readDirect(id, place) {
     else if (m.type === 'hour') {
       rain[m.h - 1] = m.mm; maps[m.h - 1] = m.patch; direct = m.run;
       if (!got++) {
-        const s = shown = { place, point: m.point, grid: m.grid, run: { start: runTime(m.run), rain, maps }, past: null };
+        const s = shown = { place, point: m.point, grid: m.grid, run: { start: runTime(m.run), rain, maps }, past: null, direct: true, loading: true };
+        s.box = around(s, WIDE);
         fillBase(id);
         // The measured rain comes from the prepared tiles, if they can be had.
         if (info?.past) fetchPast(m.point, true).then(async (p) => {
           if (!p) return;
-          try { p.maps = await rainIn(info.grid, info.past, mapView(s.grid, place.lat, place.lon, HALF).box); } catch { /* the charts are enough */ }
-          s.past = p; if (id === token) { hourAt = null; later(); }
+          try { p.maps = await rainIn(info.grid, info.past, s.box); } catch { /* the charts are enough */ }
+          s.past = p; if (id === token) { hourAt = null; if (s.moved) take(); later(); }
         });
       }
       status(`Reading from NOAA: ${got} of ${HOURS} hours…`);
       later();
     } else if (m.type === 'done') {
       if (!got) { status('NOAA’s files could not be read. Press Show to try again.', true); direct = null; return; }
+      shown.loading = false;
       render();
       status(missing ? `${missing} of ${HOURS} hours could not be read (gray), so the amounts are too low. Press Show to try those again.` : '', !!missing);
     }
   };
-  worker.postMessage({ id, run: typeof direct === 'string' ? direct : null, half: HALF, ...place });
+  worker.postMessage({ id, run: typeof direct === 'string' ? direct : null, half: WIDE, ...place });
 }
 
 let hourAt = null; // the time the player is at, kept when the row of hours changes
+function whereabouts() {
+  const { place } = shown, deg = (x, pos, neg) => `${Math.abs(x).toFixed(3).replace(/0$/, '')}°\u00a0${x < 0 ? neg : pos}`;
+  $('where').textContent = `${place.name ? `${place.name} · ` : ''}${deg(place.lat, 'N', 'S')}, ${deg(place.lon, 'E', 'W')}`;
+}
 function render() {
   if (!shown) return;
   join();
-  const { place, point, start, split, from, rain, total, run } = shown, u = UNITS[unit], other = UNITS[unit === 'mm' ? 'in' : 'mm'], now = Date.now();
+  const { point, start, split, from, rain, total, run } = shown, u = UNITS[unit], other = UNITS[unit === 'mm' ? 'in' : 'mm'], now = Date.now();
   const n = rain.length, end = start + n * HOUR, sum = (a) => a.reduce((s, x) => s + (x ?? 0), 0);
-  $('result').hidden = false; $('result').classList.remove('old');
-  const deg = (x, pos, neg) => `${Math.abs(x).toFixed(3).replace(/0$/, '')}°\u00a0${x < 0 ? neg : pos}`;
-  $('where').textContent = `${place.name ? `${place.name} · ` : ''}${deg(place.lat, 'N', 'S')}, ${deg(place.lon, 'E', 'W')}`;
+  $('result').hidden = false; $('result').classList.remove('old', 'wait');
+  whereabouts();
   $('run').textContent = `Forecast started ${when(run.start, { timeZoneName: 'short' })} (${new Date(run.start).getUTCHours().toString().padStart(2, '0')} UTC). ${split ? `Rain measured up to ${when(start + split * HOUR)}.` : 'The measured rain could not be loaded.'} Model point ${point.km.toFixed(1)} km from here.`;
 
   const amount = (dd, mm) => { const s = document.createElement('small'); s.textContent = ` ${other.fmt(mm)}`; dd.replaceChildren(u.fmt(mm), s); };
@@ -248,9 +309,10 @@ function render() {
   if (!split && mode() === 'past') setMode('total');
 
   $('svg').setAttribute('aria-label', `Rain each hour and running total. ${fell === null ? '' : `${u.fmt(fell)} fell in the last ${split} hours. `}${u.fmt(sum(ahead))} still expected; heaviest hour ${u.fmt(most)}. Use the arrow keys, or the table below.`);
-  head = draw($('svg'), $('tip'), { start, split, rain, unit: u, now, onpick: pick });
+  head = draw($('svg'), $('tip'), { start, split, rain, unit: u, now, onpick: pick, least: moving ? peak : null });
   $('zone').textContent = `Times are in this device’s time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ')}).`;
 
+  if (moving) { renderHour(); return; } // the table follows when the map rests
   $('th1').textContent = `Rain (${u.name})`; $('th2').textContent = `Total (${u.name})`;
   const cell = (mm) => (mm === null ? '–' : u.fmt(mm).split(' ')[0]);
   const group = (text) => { const tr = document.createElement('tr'), th = document.createElement('th'); th.colSpan = 3; th.scope = 'rowgroup'; th.className = 'group'; th.textContent = text; tr.append(th); return tr; };
@@ -265,14 +327,15 @@ function render() {
 
 const address = addressBox($('address'), $('found'), (d) => {
   name = [d.name, d.more].filter(Boolean).join(', ');
-  $('lat').value = d.lat.toFixed(4); $('lon').value = d.lon.toFixed(4); keepLink(); load();
+  fromDevice = false; $('lat').value = d.lat.toFixed(4); $('lon').value = d.lon.toFixed(4); keepLink(); load();
 }, () => status('The address search is not answering. You can type the latitude and longitude instead.', true));
-$('place').addEventListener('submit', (e) => { e.preventDefault(); if (address.pending) address.submit(); else { keepLink(); load(); } });
-// An entered place goes into the page's link, to bookmark or share. A position from the device
-// does not, unless Show is pressed.
+$('place').addEventListener('submit', (e) => { fromDevice = false; e.preventDefault(); if (address.pending) address.submit(); else { keepLink(); load(); } });
+// An entered place, or one the map was moved to, goes into the page's link, to bookmark or share. A position from the device
+// does not, nor does the map moved from there, unless Show is pressed.
 function keepLink() { const p = readPlace(); if (p) history.replaceState(null, '', toHash(p)); }
 function openLink() {
   const p = fromHash(location.hash); if (!p) return false;
+  fromDevice = false;
   $('lat').value = p.lat; $('lon').value = p.lon; name = p.name; address.clear(); $('address').value = name;
   return true;
 }
@@ -287,7 +350,7 @@ $('locate').addEventListener('click', () => {
     $('locate').disabled = false;
     // Three decimals, about 100 m, are plenty for a 3 km grid.
     $('lat').value = p.coords.latitude.toFixed(3); $('lon').value = p.coords.longitude.toFixed(3);
-    name = 'Your location'; address.clear(); history.replaceState(null, '', location.pathname + location.search); load();
+    fromDevice = true; name = 'Your location'; address.clear(); history.replaceState(null, '', location.pathname + location.search); load();
   }, (e) => {
     $('locate').disabled = false;
     status(e.code === 1 ? 'Location is not allowed for this page. You can type the latitude and longitude instead.' : 'The location could not be found. You can type the latitude and longitude instead.', true);
@@ -296,9 +359,66 @@ $('locate').addEventListener('click', () => {
 $('mode').addEventListener('change', () => { if (!byHour()) play(false); renderHour(); });
 $('hour').addEventListener('input', () => { play(false); hourAt = shown.start + ($('hour').value - 1) * HOUR; if (!byHour()) setMode('hour'); renderHour(); });
 $('play').addEventListener('click', () => play(!playing));
-for (const [b, by] of [['in', 1], ['out', -1]]) $(b).addEventListener('click', () => {
-  zoom += by; $('in').disabled = zoom === ZOOMS.length - 1; $('out').disabled = zoom === 0; renderHour();
+
+// Moving and zooming the map. Everything between two frames is taken together.
+let ask = 0, ox = 0, oy = 0, rest = 0;
+const quiet = () => !shown?.rain || shown.loading || $('result').classList.contains('old'); // another place is on its way
+function step() {
+  cancelAnimationFrame(ask); ask = 0;
+  const [dx, dy] = [ox, oy]; ox = oy = 0;
+  if (quiet()) return;
+  if (dx || dy) moveBy(dx, dy); else renderHour();
+}
+function shift(dx, dy, z = 1) {
+  if (!moving) { moving = true; peak = {}; $('result').classList.add('moving'); }
+  ox += dx; oy += dy; setZoom(half * z); ask ||= requestAnimationFrame(step);
+}
+function setZoom(h) {
+  half = Math.max(ZOOMS.at(-1), Math.min(ZOOMS[0], h));
+  $('in').disabled = half <= ZOOMS.at(-1); $('out').disabled = half >= ZOOMS[0];
+}
+function settle() {
+  clearTimeout(rest); if (!moving) return;
+  if (ox || oy) step(); else { cancelAnimationFrame(ask); ask = 0; }
+  moving = false; $('result').classList.remove('moving');
+  if (!shown) return;
+  if (shown.moved && !fromDevice) keepLink();
+  if (shown.direct && !within(around(shown, HALF), shown.box)) load(); // NOAA's files are still at hand
+  else if ($('result').classList.contains('wait')) renderHour(); else render();
+}
+const soon = () => { clearTimeout(rest); rest = setTimeout(settle, 250); };
+
+const fingers = new Map(); // or the mouse
+let from = null;           // where a press began, until it has gone far enough to be a drag
+const hold = () => { const p = [...fingers.values()], x = p.reduce((s, q) => s + q.x, 0) / p.length, y = p.reduce((s, q) => s + q.y, 0) / p.length; return { x, y, r: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 }; };
+$('map').addEventListener('pointerdown', (e) => {
+  if (e.button || quiet()) return;
+  clearTimeout(rest); if (!fingers.size) from = { x: e.clientX, y: e.clientY };
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); $('map').setPointerCapture(e.pointerId); widen();
 });
+$('map').addEventListener('pointermove', (e) => {
+  if (!fingers.has(e.pointerId)) return;
+  if (from && fingers.size === 1 && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) return;
+  from = null;
+  const a = hold(); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); const b = hold();
+  shift(b.x - a.x, b.y - a.y, a.r && b.r ? a.r / b.r : 1);
+});
+for (const t of ['pointerup', 'pointercancel']) $('map').addEventListener(t, (e) => { if (fingers.delete(e.pointerId) && !fingers.size) settle(); });
+$('mapframe').addEventListener('wheel', (e) => {
+  if (quiet()) return;
+  e.preventDefault();
+  const line = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1; let dx = e.deltaX * line, dy = e.deltaY * line;
+  if (e.shiftKey && !dx) [dx, dy] = [dy, 0];
+  if (!e.ctrlKey && Math.abs(dx) > Math.abs(dy)) shift(-dx, 0); else shift(0, 0, Math.exp(dy * (e.ctrlKey ? 0.01 : 0.003))); // ctrl: a pinch on a touchpad
+  if (!fingers.size) soon();
+}, { passive: false });
+$('map').addEventListener('keydown', (e) => {
+  const by = { ArrowLeft: [30, 0], ArrowRight: [-30, 0], ArrowUp: [0, 30], ArrowDown: [0, -30] }[e.key];
+  if (!by || quiet() || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault(); shift(...by); soon();
+});
+$('in').addEventListener('click', () => { setZoom(ZOOMS.find((z) => z < half - 0.1) ?? half); renderHour(); });
+$('out').addEventListener('click', () => { setZoom(ZOOMS.findLast((z) => z > half + 0.1) ?? half); renderHour(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderHour);
 let width = 0;
 new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== width) { width = w; if (shown) render(); } }).observe($('chart'));

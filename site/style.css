@@ -109,6 +109,9 @@ h3 { font-size: 14px; margin: 14px 0 8px; }
 #mapframe { position: relative; flex: 0 1 480px; width: 100%; max-width: 480px; min-width: 0; }
 #map { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; border: 1px solid var(--border); }
 #map.old { opacity: .35; }
+#map { cursor: grab; touch-action: none; }
+.moving #map { cursor: grabbing; }
+.wait #tiles, .wait #chart { opacity: .35; }
 #zoom { position: absolute; top: 8px; right: 8px; display: grid; }
 #zoom button { width: 36px; height: 36px; padding: 0; font-size: 20px; line-height: 1; border-radius: 8px 8px 0 0; }
 #zoom button + button { border-radius: 0 0 8px 8px; border-top: 0; }

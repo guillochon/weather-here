@@ -60,7 +60,7 @@
       <h3 id="maptitle">Rain around this place</h3>
       <div id="maprow">
         <div id="mapframe">
-          <canvas id="map" role="img"></canvas>
+          <canvas id="map" role="application" tabindex="0"></canvas>
           <div id="zoom"><button type="button" id="in" aria-label="Zoom in">+</button><button type="button" id="out" aria-label="Zoom out" disabled>−</button></div>
         </div>
         <div id="mapside">
@@ -71,6 +71,7 @@
             <label><input type="radio" name="mode" value="sofar"><span>Adding up</span></label>
           </fieldset>
           <ul id="legend"></ul>
+          <p class="sub">Drag the map to move the place. Scroll to zoom; scroll sideways, or with Shift, to pan.</p>
           <p id="mapnote" class="sub"></p>
         </div>
       </div>
@@ -83,7 +84,7 @@
 
   <footer>
     <p><strong>This is not an official forecast.</strong> It is the raw output of one computer model, which can be wrong about where, when and how much it rains. For forecasts, flood watches and warnings, go to the <a href="https://www.weather.gov/">National Weather Service</a>.</p>
-    <p><strong>Your location.</strong> The page asks your browser for it only when you press the crosshair button. The position stays in your browser and is not stored. When you type an address, the text goes to the address service <a href="https://photon.komoot.io/">Photon</a>, run by komoot in Germany, as you type. An address or coordinates you enter also go into this page’s link, so that you can bookmark it; that part of the link stays in your browser and is not sent to the server. To show the rain, the page downloads the few map tiles around it (of 792 that cover the whole area) from GitHub, which hosts the page, so GitHub’s server can tell roughly where you looked, to within some tens of kilometers. No map service is used. When you read the forecast straight from NOAA, NOAA is not told the place.</p>
+    <p><strong>Your location.</strong> The page asks your browser for it only when you press the crosshair button. The position stays in your browser and is not stored. When you type an address, the text goes to the address service <a href="https://photon.komoot.io/">Photon</a>, run by komoot in Germany, as you type. An address or coordinates you enter, or a place you drag the map to, also go into this page’s link, so that you can bookmark it; that part of the link stays in your browser and is not sent to the server. To show the rain, the page downloads the few map tiles around it (of 792 that cover the whole area) from GitHub, which hosts the page, so GitHub’s server can tell roughly where you looked, to within some tens of kilometers. No map service is used. When you read the forecast straight from NOAA, NOAA is not told the place.</p>
     <p>Data: <a href="https://registry.opendata.aws/noaa-rrfs/">NOAA RRFS</a> (Rapid Refresh Forecast System), new every six hours. Amounts are rain plus melted snow, for the nearest point of a 3 km grid covering the 48 contiguous states and nearby areas. Measured rain: <a href="https://registry.opendata.aws/noaa-mrms-pds/">NOAA MRMS</a>, an estimate from radar and rain gauges, averaged over about 3 km and an hour or two behind; it is less sure in the mountains, where radar sees poorly. Map: roads and borders from the <a href="https://www.census.gov/geographies/mapping-files.html">US Census Bureau</a> and <a href="https://www.naturalearthdata.com/">Natural Earth</a>, towns from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0). Coastline and addresses: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. <a href="https://github.com/guillochon/rain-here">How it works</a>.</p>
   </footer>
 </main>

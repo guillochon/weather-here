@@ -29,7 +29,9 @@ export async function latest(fresh = false) {
 const kept = new Map(); // tiles of this visit
 function load(folder, tx, ty) {
   const path = tilePath(folder, tx, ty);
-  if (!kept.has(path)) {
+  const p0 = kept.get(path);
+  if (p0) { kept.delete(path); kept.set(path, p0); } // the one used last goes last
+  else {
     const p = (async () => {
       const r = await fetch(path);
       if (!r.ok) throw Object.assign(new Error(`The prepared forecast is not there (${r.status})`), { status: r.status });
@@ -37,6 +39,7 @@ function load(folder, tx, ty) {
     })();
     p.catch(() => kept.delete(path)); // so that it can be tried again
     kept.set(path, p);
+    if (kept.size > 120) kept.delete(kept.keys().next().value); // about 45 MB
   }
   return kept.get(path);
 }
