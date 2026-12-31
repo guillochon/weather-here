@@ -134,9 +134,9 @@ function renderHour() {
   if (m === 'past') { [a, b] = [0, split - 1]; title = `Fell in ${split} hours to ${when(start + split * HOUR)}`; here = total[b] === null ? 'not measured here' : u.fmt(total[b]); }
   else if (m === 'total') { [a, b] = [Math.min(from, n - 1), n - 1]; title = `Expected from ${when(start + from * HOUR)}`; here = u.fmt(sum(from, n)); }
   else {
-    if (m === 'sofar') a = k < split ? 0 : split;
+    if (m === 'sofar') a = 0;
     title = `${hourName(start, k)}, ${is}`;
-    here = `${rain[k] === null ? (k < split ? 'not measured' : 'missing') : u.fmt(rain[k])} this hour, ${total[k] === null ? 'total not known' : `${u.fmt(total[k])} ${k < split ? 'fell so far' : 'expected by then'}`}`;
+    here = `${rain[k] === null ? (k < split ? 'not measured' : 'missing') : u.fmt(rain[k])} this hour, ${total[k] === null ? 'total not known' : `${u.fmt(total[k])} ${k < split ? 'fell so far' : 'total by then'}`}`;
   }
   $('hourname').textContent = title; $('here').textContent = here;
   const ready = shown.maps.some(Boolean);

@@ -26,8 +26,8 @@ test('a run still being published is passed over', async (t) => {
   assert.equal(await newestRun(now, '2026123106'), '2026123112');
 });
 
-test('totals: measured hours, then the forecast from zero', () => {
-  assert.deepEqual(running([1, null, 2, 3, 4], 3), [1, 1, 3, 3, 7]);
+test('totals: the forecast carries on from the measured hours', () => {
+  assert.deepEqual(running([1, null, 2, 3, 4], 3), [1, 1, 3, 6, 10]);
   assert.deepEqual(running([null, null, 3, null, 4], 2), [null, null, 3, null, null]);
   assert.deepEqual(running([1, 2]), [1, 3]);
 });

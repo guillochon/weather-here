@@ -15,12 +15,11 @@ export function ticks(max, n = 4) {
   for (let k = 0; ; k++) { out.push(+(k * step).toPrecision(6)); if (k * step >= max - 1e-9) return out; }
 }
 
-/** Running totals: of the measured hours (before `split`), and from zero again of the forecast.
- * A measured hour that is missing is passed over; the forecast's total stops there (null). */
+/** Running total: the measured hours (before `split`), carried on by the forecast.
+ * A measured hour that is missing is passed over; at a missing forecast hour the total stops (null). */
 export function running(rain, split = 0) {
   let s = 0, known = false, ok = true;
   return rain.map((x, k) => {
-    if (k === split) s = 0;
     if (k < split) { if (x !== null) { s += x; known = true; } return known ? s : null; }
     if (x === null) ok = false;
     return ok ? (s += x) : null;
@@ -74,8 +73,8 @@ export function draw(svg, tip, d) {
     bars[k] = add('path', { class: k < split ? 'bar past' : 'bar', d: `M${bx},${b}V${b - h + c}q0,${-c} ${c},${-c}h${bw - 2 * c}q${c},0 ${c},${c}V${b}z` });
   });
 
-  for (const [a, b, c, word] of [[0, split, ' past', ' fell'], [split, n, '', split ? ' to come' : '']]) {
-    const x0 = L + a * slot, pts = [[x0, y2(0)]]; let last = null;
+  for (const [a, b, c, word] of [[0, split, ' past', ' fell'], [split, n, '', split ? ' total' : '']]) {
+    const x0 = L + a * slot, pts = [[x0, y2(a ? (total[a - 1] ?? 0) * u.per : 0)]]; let last = null;
     for (let k = a; k < b && total[k] !== null; k++) { pts.push([L + (k + 1) * slot, y2(total[k] * u.per)]); last = total[k]; }
     if (pts.length < 2) continue;
     const p = pts.map((q) => q.map((v) => v.toFixed(1)).join(',')).join('L'), e = pts.at(-1);
@@ -117,7 +116,7 @@ export function draw(svg, tip, d) {
     if (total[k] !== null) { dot.setAttribute('cx', L + (k + 1) * slot); dot.setAttribute('cy', y2(total[k] * u.per)); dot.setAttribute('visibility', 'visible'); }
     const line = (value, label) => { const p = document.createElement('div'), b = document.createElement('b'); b.textContent = value; p.append(b, ` ${label}`); return p; };
     const head = document.createElement('div'); head.textContent = hourName(d.start, k);
-    tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : split ? 'expected by then' : 'in total by then'));
+    tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : 'total by then'));
     tip.hidden = false;
     const tw = tip.offsetWidth, left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
     tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;
