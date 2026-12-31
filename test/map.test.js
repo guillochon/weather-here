@@ -5,7 +5,6 @@ import { decode } from '../site/lib/grib2.js';
 import { mapView, fromGrid, toGrid } from '../site/lib/grid.js';
 
 const { grid } = decode(new Uint8Array(readFileSync(new URL('./fixtures/rrfs-2026123112-h001.grb2', import.meta.url))));
-const base = JSON.parse(readFileSync(new URL('../site/basemap.json', import.meta.url)));
 
 test('north is up on the map', () => {
   for (const [lat, lon] of [[32.72, -117.16], [44.8, -68.77], [39, -97.5]]) {
@@ -26,14 +25,30 @@ test('the box stays on the grid at its edge', () => {
   assert.ok(b.i0 === 0 && b.j0 + b.h === grid.ny && b.w > 25);
 });
 
-test('towns and the coast are where they should be', () => {
-  assert.deepEqual(base.grid, grid);
-  for (const [name, lat, lon] of [['San Diego', 32.72, -117.16], ['Boston', 42.36, -71.06], ['Miami', 25.77, -80.19]]) {
-    const t = base.towns.find((x) => x[0] === name), p = toGrid(grid, lat, lon);
-    assert.ok(t && Math.hypot(t[1] / base.q - p.x, t[2] / base.q - p.y) < 5, name);
+const index = JSON.parse(readFileSync(new URL('../site/base/index.json', import.meta.url)));
+const tileAt = (p) => JSON.parse(readFileSync(new URL(`../site/base/${Math.floor((p.x + 0.5) / 50)}-${Math.floor((p.y + 0.5) / 50)}.json`, import.meta.url)));
+function distance(lines, p) { // in km
+  let best = 1e9; const [px, py] = [p.x * index.q, p.y * index.q];
+  for (const l of lines) for (let k = 2, x = l[0], y = l[1]; k < l.length; k += 2) {
+    const [dx, dy] = [l[k], l[k + 1]], t = Math.max(0, Math.min(1, ((px - x) * dx + (py - y) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(px - x - t * dx, py - y - t * dy)); x += dx; y += dy;
   }
-  // Point Loma's tip, San Diego
-  const p = toGrid(grid, 32.665, -117.242); let best = 99;
-  for (const l of base.coast) { let x = 0, y = 0; for (let k = 0; k < l.length; k += 2) { x += l[k]; y += l[k + 1]; best = Math.min(best, Math.hypot(x / base.q - p.x, y / base.q - p.y)); } }
-  assert.ok(best < 2, `coast is ${best} grid spacings away`);
+  return best / index.q * 3;
+}
+test('coasts, roads, borders and towns are where they should be', () => {
+  assert.deepEqual(index.grid, grid);
+  for (const [what, layers, lat, lon] of [
+    ['Point Loma, San Diego', ['coast'], 32.665, -117.242],
+    ['I-5 at I-8, San Diego', ['main'], 32.7600, -117.2045],
+    ['I-90 at I-94, Chicago', ['main'], 41.8757, -87.6455],
+    ['Golden Gate Bridge', ['main', 'minor'], 37.8199, -122.4783],
+    ['San Ysidro crossing', ['country'], 32.5427, -117.0296],
+    ['Four Corners', ['state'], 36.9990, -109.0452]]) {
+    const p = toGrid(grid, lat, lon), t = tileAt(p), km = distance(layers.flatMap((l) => t[l]), p);
+    assert.ok(km < 0.6, `${what}: ${km.toFixed(2)} km away`);
+  }
+  for (const [name, lat, lon] of [['San Diego', 32.72, -117.16], ['Boston', 42.36, -71.06], ['Tijuana', 32.53, -117.02]]) {
+    const p = toGrid(grid, lat, lon), t = tileAt(p).towns.find((x) => x[0] === name);
+    assert.ok(t && Math.hypot(t[1] / index.q - p.x, t[2] / index.q - p.y) < 3, name);
+  }
 });

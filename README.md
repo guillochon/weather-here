@@ -22,11 +22,15 @@ Why tiles, measured on the run of 12 UTC, Dec 31 2026:
 
 The price is that the page depends on the schedule. If a newer whole run is due and the tiles are behind, the page checks NOAA's bucket and offers a button that reads the run directly, using the same decoder in a web worker. The same button appears if the tiles cannot be loaded. A run that is still being published is not used until its last hour is out.
 
-The map shows the rain within about 75 km, for the whole forecast or for one hour, drawn from the same tiles. Coasts, borders and towns are in one file for the whole area (166 kB compressed), made by `scripts/build-basemap.mjs` from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain. No map service is used.
+The map shows the rain within about 75 km, for the whole forecast, for each hour, or added up so far, drawn from the same tiles. The play button steps through the hours, and one tracking line moves through both charts with the map. Clicking a chart moves the line there.
+
+Roads, coasts, borders and towns are in `site/base/`, cut into the same tiles, so no map service is used. `scripts/build-basemap.mjs` makes them from the US Census Bureau's TIGER/Line primary and secondary roads (2024) and county boundaries (2023), and from [Natural Earth](https://www.naturalearthdata.com/) for Canada, Mexico and the lakes; all of these are in the public domain. Towns are from [GeoNames](https://www.geonames.org/) (CC BY 4.0).
+
+The address field uses [Photon](https://photon.komoot.io/), a free service by komoot built on [OpenStreetMap](https://www.openstreetmap.org/copyright) data. It allows fair use without a key. A house number it does not know gives the street instead, which is close enough for a 3 km grid.
 
 ## Location and privacy
 
-The browser is asked for a location only when the crosshair button is pressed. The position stays in the browser and is not stored. The page requests the few tiles around the place from GitHub Pages, so that server can tell roughly where was looked at, to within some tens of kilometers. Reading directly from NOAA downloads the whole map and sends no place.
+The browser is asked for a location only when the crosshair button is pressed. The position stays in the browser and is not stored. The page requests the few tiles around the place from GitHub Pages, so that server can tell roughly where was looked at, to within some tens of kilometers. Reading directly from NOAA does not tell NOAA the place. Text typed into the address field goes to Photon, in Germany, while it is typed; the page sends nothing else there, not even the current place.
 
 ## Accuracy
 

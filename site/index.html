@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'self' https://noaa-rrfs-ops-pds.s3.amazonaws.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'self' https://noaa-rrfs-ops-pds.s3.amazonaws.com https://photon.komoot.io; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="Rain hour by hour at one place, from NOAA's 3 km RRFS forecast.">
@@ -24,6 +24,11 @@
   </header>
 
   <form id="place" novalidate>
+    <div id="find">
+      <label for="address">Address or place</label>
+      <input id="address" type="text" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list" placeholder="Start typing a street address or town" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="search">
+      <ul id="found" role="listbox" aria-label="Suggestions" hidden></ul>
+    </div>
     <label>Latitude <input id="lat" type="number" step="any" min="-90" max="90" value="32.72" required autocomplete="off"></label>
     <label>Longitude <input id="lon" type="number" step="any" min="-180" max="360" value="-117.16" required autocomplete="off"></label>
     <button type="button" id="locate" class="icon" aria-label="Use my location" title="Use my location">
@@ -45,24 +50,30 @@
       <div><dt>Whole forecast</dt><dd id="v2"></dd><dd class="note" id="n2"></dd></div>
     </dl>
     <div id="chart"><svg id="svg" tabindex="0" role="img"></svg><div id="tip" hidden></div></div>
-    <p class="sub" id="zone"></p>
+    <div id="player">
+      <button type="button" id="play" class="icon" aria-label="Play the forecast" title="Play the forecast"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path id="playicon" d="M7 4.5v15l13-7.5z"/></svg></button>
+      <div><input id="hour" type="range" min="1" max="84" value="1" aria-label="Hour of the forecast">
+      <p><strong id="hourname"></strong> <span id="here"></span></p></div>
+    </div>
     <section id="mapbox" aria-labelledby="maptitle">
       <h3 id="maptitle">Rain around this place</h3>
       <div id="maprow">
-        <canvas id="map" role="img"></canvas>
+        <div id="mapframe">
+          <canvas id="map" role="img"></canvas>
+          <div id="zoom"><button type="button" id="in" aria-label="Zoom in">+</button><button type="button" id="out" aria-label="Zoom out" disabled>−</button></div>
+        </div>
         <div id="mapside">
           <fieldset id="mode"><legend class="hidden">What the map shows</legend>
             <label><input type="radio" name="mode" value="total" checked><span>Whole forecast</span></label>
-            <label><input type="radio" name="mode" value="hour"><span>One hour</span></label>
+            <label><input type="radio" name="mode" value="hour"><span>Each hour</span></label>
+            <label><input type="radio" name="mode" value="sofar"><span>Total so far</span></label>
           </fieldset>
-          <label id="hourlabel"><span class="hidden">Hour</span><input id="hour" type="range" min="1" max="84" value="1"></label>
-          <p id="hourname"></p>
-          <p id="here"></p>
           <ul id="legend"></ul>
           <p id="mapnote" class="sub"></p>
         </div>
       </div>
     </section>
+    <p class="sub" id="zone"></p>
     <details><summary>All hours as a table</summary>
       <div class="scroll"><table><thead><tr><th scope="col">Hour</th><th scope="col" id="th1"></th><th scope="col" id="th2"></th></tr></thead><tbody id="rows"></tbody></table></div>
     </details>
@@ -70,8 +81,8 @@
 
   <footer>
     <p><strong>This is not an official forecast.</strong> It is the raw output of one computer model, which can be wrong about where, when and how much it rains. For forecasts, flood watches and warnings, go to the <a href="https://www.weather.gov/">National Weather Service</a>.</p>
-    <p><strong>Your location.</strong> The page asks for it only when you press the crosshair button. The position stays in your browser and is not stored. To show the rain, the page downloads the few map tiles around it (of 792) from GitHub, which hosts the page, so GitHub’s server can tell roughly where you looked, to within some tens of kilometers. No map service is used. When you read the forecast straight from NOAA, the whole map is downloaded and no place is sent.</p>
-    <p>Data: <a href="https://registry.opendata.aws/noaa-rrfs/">NOAA RRFS</a> (Rapid Refresh Forecast System), new every six hours. Amounts are rain plus melted snow, for the nearest point of a 3 km grid covering the 48 contiguous states and nearby areas. Coasts, borders and towns: <a href="https://www.naturalearthdata.com/">Natural Earth</a>. <a href="https://github.com/guillochon/rain-here">How it works</a>.</p>
+    <p><strong>Your location.</strong> The page asks your browser for it only when you press the crosshair button. The position stays in your browser and is not stored. When you type an address, the text goes to the address service <a href="https://photon.komoot.io/">Photon</a>, run by komoot in Germany, as you type. To show the rain, the page downloads the few map tiles around it (of 792) from GitHub, which hosts the page, so GitHub’s server can tell roughly where you looked, to within some tens of kilometers. No map service is used. When you read the forecast straight from NOAA, NOAA is not told the place.</p>
+    <p>Data: <a href="https://registry.opendata.aws/noaa-rrfs/">NOAA RRFS</a> (Rapid Refresh Forecast System), new every six hours. Amounts are rain plus melted snow, for the nearest point of a 3 km grid covering the 48 contiguous states and nearby areas. Map: roads, coasts and borders from the <a href="https://www.census.gov/geographies/mapping-files.html">US Census Bureau</a> and <a href="https://www.naturalearthdata.com/">Natural Earth</a>, towns from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0). Addresses: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. <a href="https://github.com/guillochon/rain-here">How it works</a>.</p>
   </footer>
 </main>
 </body>

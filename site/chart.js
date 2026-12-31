@@ -21,14 +21,15 @@ export function running(rain) {
   return rain.map((x) => { if (x === null) ok = false; return ok ? (s += x) : null; });
 }
 
-// d: {start (ms), rain: [mm | null], unit: {name, per (units in a mm), fmt}, now (ms)}
+// d: {start (ms), rain: [mm | null], unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+// Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
-  const T1 = 42, H1 = 170, T2 = T1 + H1 + 48, H2 = 120, H = T2 + H2 + 40;
+  const small = W < 480, T1 = 42, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, H = T2 + H2 + 28;
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
   const u = d.unit, total = running(d.rain);
   const tall = Math.max(...d.rain.map((r) => r ?? 0)), sum = Math.max(0, ...total.filter((t) => t !== null));
-  svg.replaceChildren();
+  svg.replaceChildren(); tip.hidden = true;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
   const add = (...a) => svg.appendChild(el(...a));
 
@@ -83,6 +84,20 @@ export function draw(svg, tip, d) {
     add('text', { class: 'nowtext', x: nx, y: T1 - 9, 'text-anchor': anchor }, 'Now');
   }
 
+  // The tracking line, shared by both charts
+  const track = add('g', { class: 'track', visibility: 'hidden' });
+  for (const [t, h] of [[T1, H1], [T2, H2]]) track.append(el('line', { x1: 0, x2: 0, y1: t - 6, y2: t + h }), el('path', { d: `M-5,${t - 8}h10l-5,7z` }));
+  const spot = track.appendChild(el('circle', { class: 'dot', r: 5 }));
+  let lit = null;
+  const head = (k) => {
+    if (lit !== null) bars[lit]?.classList.remove('at');
+    lit = k; track.setAttribute('visibility', k === null ? 'hidden' : 'visible');
+    if (k === null) return;
+    bars[k]?.classList.add('at'); track.setAttribute('transform', `translate(${L + (k + 1) * slot},0)`);
+    spot.setAttribute('visibility', total[k] === null ? 'hidden' : 'inherit');
+    if (total[k] !== null) spot.setAttribute('cy', y2(total[k] * u.per));
+  };
+
   // Pointer and keyboard
   const cross = add('line', { class: 'cross', y1: T1, y2: T2 + H2, visibility: 'hidden' });
   const dot = add('circle', { class: 'dot', r: 5, visibility: 'hidden' });
@@ -102,14 +117,17 @@ export function draw(svg, tip, d) {
   };
   const move = (e) => { const b = svg.getBoundingClientRect(); show(Math.floor(((e.clientX - b.left) * W / b.width - L) / slot)); };
   svg.onpointermove = svg.onpointerdown = move;
+  svg.onclick = () => { if (at !== null) d.onpick(at); };
   svg.onpointerleave = (e) => { if (e.pointerType === 'mouse') hide(); };
   svg.onblur = hide;
   svg.onkeydown = (e) => {
     const from = at ?? Math.max(0, Math.floor((d.now - d.start) / HOUR));
     const to = { ArrowRight: at === null ? from : from + 1, ArrowLeft: at === null ? from : from - 1, Home: 0, End: n - 1 }[e.key];
     if (e.key === 'Escape') hide();
+    if (e.key === 'Enter' && at !== null) d.onpick(at);
     if (to !== undefined) { e.preventDefault(); show(to); }
   };
+  return head;
 }
 
 /** "Thu, Dec 31, 4 PM – 5 PM" for hour k (0 = the first hour after the start). */
