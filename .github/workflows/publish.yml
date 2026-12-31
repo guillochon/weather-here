@@ -43,6 +43,9 @@ jobs:
         run: node scripts/build-tiles.mjs --unless "$LIVE"
         env:
           LIVE: ${{ steps.live.outputs.run || 'none' }}
+      - name: Give this release its own file addresses
+        if: steps.tiles.outputs.built == 'true'
+        run: node scripts/stamp.mjs "${GITHUB_SHA::8}"
       - uses: actions/upload-pages-artifact@v3
         if: steps.tiles.outputs.built == 'true'
         with:

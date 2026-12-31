@@ -13,9 +13,10 @@ const LIGHT = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac',
 const DARK = ['#0e3d7e', '#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd'];
 const LINES = ['county', 'state', 'minor', 'main', 'coast', 'country'];
 
+const VERSION = new URL(import.meta.url).search; // ?v=... on the published page, see scripts/stamp.mjs
 let index = null;
 const kept = new Map();
-const json = async (f) => { const r = await fetch(`base/${f}.json`); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.json(); };
+const json = async (f) => { const r = await fetch(`base/${f}.json${VERSION}`); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.json(); };
 /** The base tiles under a box of grid points. */
 export async function loadBase(grid, { i0, j0, w, h }) {
   index ??= await json('index');
