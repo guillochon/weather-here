@@ -1,12 +1,12 @@
 // Reads the hourly rain straight from NOAA's bucket and decodes it here.
 import { decode } from './lib/grib2.js';
-import { nearest } from './lib/grid.js';
+import { nearest, mapView } from './lib/grid.js';
 import { newestRun, rainMessage, HOURS, pool } from './lib/noaa.js';
 
 const kept = { run: null, messages: new Map() }; // so that another place needs no new download
 let current = 0;
 
-onmessage = async ({ data: { id, run, lat, lon } }) => {
+onmessage = async ({ data: { id, run, lat, lon, half } }) => {
   current = id;
   const say = (m) => { if (id === current) postMessage({ id, ...m }); };
   try {
@@ -22,7 +22,9 @@ onmessage = async ({ data: { id, run, lat, lon } }) => {
         if (id !== current) return;
         const { grid, values } = decode(msg), point = nearest(grid, lat, lon);
         if (!point) { outside = true; say({ type: 'outside' }); return; }
-        say({ type: 'hour', run, h, point, mm: values[point.index] });
+        const { i0, j0, w, h: rows } = mapView(grid, lat, lon, half).box, patch = new Float32Array(w * rows);
+        for (let j = 0; j < rows; j++) patch.set(values.subarray((j0 + j) * grid.nx + i0, (j0 + j) * grid.nx + i0 + w), j * w);
+        say({ type: 'hour', run, h, point, grid, patch, mm: values[point.index] });
       } catch (e) { say({ type: 'missing', h, error: String(e.message || e) }); }
     };
     await one(1); // tells whether the place is on the map before the rest is read

@@ -26,11 +26,40 @@ export async function latest(fresh = false) {
   return r.json();
 }
 
+const kept = new Map(); // tiles of this visit
+function load(info, tx, ty) {
+  const path = tilePath(info.run, tx, ty);
+  if (!kept.has(path)) {
+    const p = (async () => {
+      const r = await fetch(path);
+      if (!r.ok) throw Object.assign(new Error(`The prepared forecast is not there (${r.status})`), { status: r.status });
+      return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    })();
+    p.catch(() => kept.delete(path)); // so that it can be tried again
+    kept.set(path, p);
+  }
+  return kept.get(path);
+}
+
 export async function rainAt(info, lat, lon) {
   const p = nearest(info.grid, lat, lon);
   if (!p) return null;
-  const t = tileOf(info.grid, p), r = await fetch(tilePath(info.run, t.tx, t.ty));
-  if (!r.ok) throw Object.assign(new Error(`The prepared forecast is not there (${r.status})`), { status: r.status });
-  const raw = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  return { point: p, rain: pointRain(raw, t, info.hours) };
+  const t = tileOf(info.grid, p);
+  return { point: p, rain: pointRain(await load(info, t.tx, t.ty), t, info.hours) };
+}
+
+/** The rain (mm) in a box of grid points: one array for each hour, rows south to north. */
+export async function rainIn(info, { i0, j0, w, h }) {
+  const out = Array.from({ length: info.hours }, () => new Float32Array(w * h)), jobs = [];
+  for (let ty = Math.floor(j0 / TILE); ty * TILE < j0 + h; ty++) for (let tx = Math.floor(i0 / TILE); tx * TILE < i0 + w; tx++) {
+    jobs.push(load(info, tx, ty).then((buffer) => {
+      const t = tileOf(info.grid, { i: tx * TILE, j: ty * TILE }), v = new DataView(buffer), size = t.w * t.h;
+      if (buffer.byteLength !== size * info.hours * 2) throw new Error('The tile has the wrong size');
+      const a0 = Math.max(i0, tx * TILE), a1 = Math.min(i0 + w, tx * TILE + t.w), b0 = Math.max(j0, ty * TILE), b1 = Math.min(j0 + h, ty * TILE + t.h);
+      for (let k = 0; k < info.hours; k++) for (let j = b0; j < b1; j++) for (let i = a0; i < a1; i++)
+        out[k][(j - j0) * w + i - i0] = v.getUint16((k * size + (j - ty * TILE) * t.w + i - tx * TILE) * 2, true) * STEP;
+    }));
+  }
+  await Promise.all(jobs);
+  return out;
 }

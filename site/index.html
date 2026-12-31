@@ -46,6 +46,23 @@
     </dl>
     <div id="chart"><svg id="svg" tabindex="0" role="img"></svg><div id="tip" hidden></div></div>
     <p class="sub" id="zone"></p>
+    <section id="mapbox" aria-labelledby="maptitle">
+      <h3 id="maptitle">Rain around this place</h3>
+      <div id="maprow">
+        <canvas id="map" role="img"></canvas>
+        <div id="mapside">
+          <fieldset id="mode"><legend class="hidden">What the map shows</legend>
+            <label><input type="radio" name="mode" value="total" checked><span>Whole forecast</span></label>
+            <label><input type="radio" name="mode" value="hour"><span>One hour</span></label>
+          </fieldset>
+          <label id="hourlabel"><span class="hidden">Hour</span><input id="hour" type="range" min="1" max="84" value="1"></label>
+          <p id="hourname"></p>
+          <p id="here"></p>
+          <ul id="legend"></ul>
+          <p id="mapnote" class="sub"></p>
+        </div>
+      </div>
+    </section>
     <details><summary>All hours as a table</summary>
       <div class="scroll"><table><thead><tr><th scope="col">Hour</th><th scope="col" id="th1"></th><th scope="col" id="th2"></th></tr></thead><tbody id="rows"></tbody></table></div>
     </details>
@@ -53,8 +70,8 @@
 
   <footer>
     <p><strong>This is not an official forecast.</strong> It is the raw output of one computer model, which can be wrong about where, when and how much it rains. For forecasts, flood watches and warnings, go to the <a href="https://www.weather.gov/">National Weather Service</a>.</p>
-    <p><strong>Your location.</strong> The page asks for it only when you press the crosshair button. The position stays in your browser and is not stored. To show the rain, the page downloads one of 792 map tiles from GitHub, which hosts it, so GitHub’s server can tell which square of about 150 km you looked at. When you read the forecast straight from NOAA, the whole map is downloaded and no place is sent.</p>
-    <p>Data: <a href="https://registry.opendata.aws/noaa-rrfs/">NOAA RRFS</a> (Rapid Refresh Forecast System), new every six hours. Amounts are rain plus melted snow, for the nearest point of a 3 km grid covering the 48 contiguous states and nearby areas. <a href="https://github.com/guillochon/rain-here">How it works</a>.</p>
+    <p><strong>Your location.</strong> The page asks for it only when you press the crosshair button. The position stays in your browser and is not stored. To show the rain, the page downloads the few map tiles around it (of 792) from GitHub, which hosts the page, so GitHub’s server can tell roughly where you looked, to within some tens of kilometers. No map service is used. When you read the forecast straight from NOAA, the whole map is downloaded and no place is sent.</p>
+    <p>Data: <a href="https://registry.opendata.aws/noaa-rrfs/">NOAA RRFS</a> (Rapid Refresh Forecast System), new every six hours. Amounts are rain plus melted snow, for the nearest point of a 3 km grid covering the 48 contiguous states and nearby areas. Coasts, borders and towns: <a href="https://www.naturalearthdata.com/">Natural Earth</a>. <a href="https://github.com/guillochon/rain-here">How it works</a>.</p>
   </footer>
 </main>
 </body>

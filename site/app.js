@@ -1,6 +1,7 @@
-import { nearest } from './lib/grid.js';
+import { nearest, mapView } from './lib/grid.js';
 import { newestRun, runTime, HOURS } from './lib/noaa.js';
-import { latest, rainAt } from './lib/tiles.js';
+import { latest, rainAt, rainIn } from './lib/tiles.js';
+import { drawMap, HALF } from './map.js';
 import { draw, hourName, running } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +16,8 @@ let token = 0;         // the newest request; answers to older ones are dropped
 let info = null;       // the published forecast
 let direct = null;     // run read straight from NOAA, once the user asked for it
 let worker = null;
+let hourSet = false;  // the map's hour starts at the present one
+let base = null;       // coasts, borders and towns, the same file for every place
 
 document.querySelector(`#units input[value=${unit}]`).checked = true;
 
@@ -48,7 +51,7 @@ async function load() {
     if (id !== token) return;
     offer('');
     if (!got) outside();
-    else { shown = { place, point: got.point, start: runTime(info.run), rain: got.rain }; status(''); render(); }
+    else { shown = { place, point: got.point, start: runTime(info.run), rain: got.rain, grid: info.grid }; status(''); render(); fillMap(id); }
   } catch (e) {
     if (id !== token) return;
     status(`The forecast could not be loaded: ${e.message}. Check the connection and press Show to try again.`, true);
@@ -58,6 +61,29 @@ async function load() {
     return;
   }
   lookForNewer(id);
+}
+
+// The map needs the tiles around the place too; the chart does not wait for them.
+async function fillMap(id) {
+  const s = shown;
+  try { s.hours = await rainIn(info, mapView(s.grid, s.place.lat, s.place.lon, HALF).box); }
+  catch { s.hours = null; s.mapFailed = true; }
+  if (id === token) renderMap();
+}
+
+function renderMap() {
+  if (!shown) return;
+  const ready = !!shown.hours;
+  $('map').classList.toggle('old', !ready); $('mapnote').textContent = shown.mapFailed ? 'The map could not be loaded. Press Show to try again.' : '';
+  const one = document.querySelector('#mode input:checked').value === 'hour', k = +$('hour').value - 1, u = UNITS[unit];
+  $('hour').max = shown.rain.length;
+  const text = one ? hourName(shown.start, k) : `All ${shown.rain.length} hours`;
+  $('hourname').textContent = text; $('hour').setAttribute('aria-valuetext', hourName(shown.start, k));
+  if (!ready) return;
+  const mm = one ? shown.rain[k] : shown.rain.reduce((s, x) => s + (x ?? 0), 0);
+  $('here').textContent = mm === null ? 'This hour is missing.' : `${u.fmt(mm)} at the marker`;
+  $('map').setAttribute('aria-label', `Map of the rain within about 75 km, ${text}. ${$('here').textContent}.`);
+  drawMap($('map'), $('legend'), { view: mapView(shown.grid, shown.place.lat, shown.place.lon, HALF), hours: one ? [shown.hours[k]] : shown.hours, base, grid: shown.grid, unit, one });
 }
 
 // Tiles are published on a schedule, which can lag. Ask NOAA only once a newer whole run is due.
@@ -73,7 +99,7 @@ function readDirect(id, place) {
   offer('');
   if (info && !nearest(info.grid, place.lat, place.lon)) { outside(); return; }
   worker ??= new Worker('direct-worker.js', { type: 'module' });
-  const rain = new Array(HOURS).fill(null);
+  const rain = new Array(HOURS).fill(null), hours = new Array(HOURS).fill(null);
   let missing = 0, got = 0, due = 0;
   status('Asking NOAA for the newest forecast…');
   worker.onerror = () => { if (id === token) status('This browser could not start the reader for NOAA’s files.', true); };
@@ -83,17 +109,17 @@ function readDirect(id, place) {
     else if (m.type === 'error') { status(`NOAA’s files could not be read: ${m.error}. Press Show to try again.`, true); direct = null; }
     else if (m.type === 'missing') missing++;
     else if (m.type === 'hour') {
-      rain[m.h - 1] = m.mm; got++; direct = m.run;
-      shown = { place, point: m.point, start: runTime(m.run), rain, partial: true };
+      rain[m.h - 1] = m.mm; hours[m.h - 1] = m.patch; got++; direct = m.run;
+      shown = { place, point: m.point, start: runTime(m.run), rain, hours, grid: m.grid };
       status(`Reading from NOAA: ${got} of ${HOURS} hours…`);
       if (!due) due = setTimeout(() => { due = 0; if (id === token && shown) render(); }, 150);
     } else if (m.type === 'done') {
       if (!got) { status('NOAA’s files could not be read. Press Show to try again.', true); direct = null; return; }
-      shown.partial = false; render();
+      render();
       status(missing ? `${missing} of ${HOURS} hours could not be read (gray), so the amounts are too low. Press Show to try those again.` : '', !!missing);
     }
   };
-  worker.postMessage({ id, run: typeof direct === 'string' ? direct : null, ...place });
+  worker.postMessage({ id, run: typeof direct === 'string' ? direct : null, half: HALF, ...place });
 }
 
 function render() {
@@ -108,6 +134,7 @@ function render() {
 
   const amount = (dd, mm) => { const s = document.createElement('small'); s.textContent = ` ${other.fmt(mm)}`; dd.replaceChildren(u.fmt(mm), s); };
   const first = Math.max(0, Math.floor((now - start) / HOUR)), over = now >= end;
+  if (!hourSet) { $('hour').value = Math.min(n, first + 1); hourSet = true; }
   $('k0').textContent = over ? 'This forecast has ended' : 'Still to come';
   amount($('v0'), sum(rain.slice(first)));
   $('n0').textContent = over ? 'Look for a newer one' : `from this hour to ${when(end)}`;
@@ -126,6 +153,7 @@ function render() {
     for (const v of [r, total[k]]) { const td = document.createElement('td'); td.textContent = cell(v); tr.append(td); }
     return tr;
   }));
+  renderMap();
 }
 
 $('place').addEventListener('submit', (e) => { e.preventDefault(); load(); });
@@ -144,6 +172,10 @@ $('locate').addEventListener('click', () => {
     status(e.code === 1 ? 'Location is not allowed for this page. You can type the latitude and longitude instead.' : 'The location could not be found. You can type the latitude and longitude instead.', true);
   }, { timeout: 20e3, maximumAge: 600e3 });
 });
+$('mode').addEventListener('change', renderMap);
+$('hour').addEventListener('input', () => { document.querySelector('#mode input[value=hour]').checked = true; renderMap(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderMap);
+fetch('basemap.json').then((r) => (r.ok ? r.json() : null)).then((b) => { base = b; renderMap(); }).catch(() => { /* the rain is drawn without borders */ });
 let width = 0;
 new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== width) { width = w; if (shown) render(); } }).observe($('chart'));
 setInterval(render, 5 * 60e3); // moves the marker for now

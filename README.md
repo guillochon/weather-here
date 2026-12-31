@@ -17,13 +17,16 @@ Why tiles, measured on the run of 12 UTC, Dec 31 2026:
 | | Download for one place |
 |---|---|
 | Browser reads NOAA's files itself | 13.4 MB, 168 requests |
-| Browser reads one tile | 11 kB (median), 103 kB (largest) |
+| Browser reads one tile, for the chart | 11 kB (median), 103 kB (largest) |
+| ... and the tiles around it, for the map | 370 kB at San Diego in a storm (6 tiles) |
 
 The price is that the page depends on the schedule. If a newer whole run is due and the tiles are behind, the page checks NOAA's bucket and offers a button that reads the run directly, using the same decoder in a web worker. The same button appears if the tiles cannot be loaded. A run that is still being published is not used until its last hour is out.
 
+The map shows the rain within about 75 km, for the whole forecast or for one hour, drawn from the same tiles. Coasts, borders and towns are in one file for the whole area (166 kB compressed), made by `scripts/build-basemap.mjs` from [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain. No map service is used.
+
 ## Location and privacy
 
-The browser is asked for a location only when the crosshair button is pressed. The position stays in the browser and is not stored. The page requests one tile from GitHub Pages, so that server can tell which square of about 150 km was looked at. Reading directly from NOAA downloads the whole map and sends no place.
+The browser is asked for a location only when the crosshair button is pressed. The position stays in the browser and is not stored. The page requests the few tiles around the place from GitHub Pages, so that server can tell roughly where was looked at, to within some tens of kilometers. Reading directly from NOAA downloads the whole map and sends no place.
 
 ## Accuracy
 
