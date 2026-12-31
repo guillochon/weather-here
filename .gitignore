@@ -1,0 +1,5 @@
+site/data/
+node_modules/
+.env
+.claude/
+__pycache__/

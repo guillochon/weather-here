@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
+
+test('the hourly rain is found, not the running total', () => {
+  const idx = ['96:100:d=2026123112:TMP:surface:24 hour fcst:', '97:200:d=2026123112:APCP:surface:23-24 hour acc fcst:',
+    '98:350:d=2026123112:APCP:surface:0-1 day acc fcst:', '99:900:d=2026123112:X:surface:24 hour fcst:'].join('\n');
+  assert.deepEqual(rainRange(idx, 24), { start: 200, end: 349 });
+  assert.throws(() => rainRange(idx, 23), /No hourly rain/);
+  const one = '97:200:d=2026123112:APCP:surface:0-1 hour acc fcst:\n';
+  assert.deepEqual(rainRange(one, 1), { start: 200, end: '' });
+});
+
+test('long runs, newest first, across a new year', () => {
+  assert.deepEqual(candidates(Date.UTC(2027, 0, 1, 7), 3), ['2027010106', '2027010100', '2026123118']);
+  assert.equal(runId(runTime('2026123118')), '2026123118');
+  assert.ok(fileUrl('2026123112', 7).endsWith('/rrfs.20261231/12/rrfs.t12z.2dfld.3km.f007.conus.grib2'));
+});
+
+test('a run still being published is passed over', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (u) => new Response(null, { status: u.includes('20261231/18') ? 404 : 200 }));
+  const now = Date.UTC(2026, 11, 31, 20);
+  assert.equal(await newestRun(now), '2026123112');
+  assert.equal(await newestRun(now, '2026123112'), null);
+  assert.equal(await newestRun(now, '2026123106'), '2026123112');
+});
+
+test('a failed request is tried again, then reported', async (t) => {
+  let n = 0;
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: ++n < 3 ? 503 : 200 }));
+  assert.equal(await newestRun(Date.UTC(2026, 11, 31, 20)), '2026123118');
+  assert.equal(n, 3);
+});

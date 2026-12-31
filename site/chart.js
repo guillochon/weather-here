@@ -1,0 +1,119 @@
+// Two charts over one time axis: rain in each hour (bars), and the running total (line).
+const NS = 'http://www.w3.org/2000/svg';
+const HOUR = 3600e3;
+const el = (tag, attrs = {}, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+/** Round axis steps: 0 ... top, about n of them. */
+export function ticks(max, n = 4) {
+  const raw = max / n, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw - 1e-12);
+  const out = [];
+  for (let k = 0; ; k++) { out.push(+(k * step).toPrecision(6)); if (k * step >= max - 1e-9) return out; }
+}
+
+/** Running total; stops (null) at the first hour that is not there. */
+export function running(rain) {
+  let s = 0, ok = true;
+  return rain.map((x) => { if (x === null) ok = false; return ok ? (s += x) : null; });
+}
+
+// d: {start (ms), rain: [mm | null], unit: {name, per (units in a mm), fmt}, now (ms)}
+export function draw(svg, tip, d) {
+  const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
+  const T1 = 42, H1 = 170, T2 = T1 + H1 + 48, H2 = 120, H = T2 + H2 + 40;
+  const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
+  const u = d.unit, total = running(d.rain);
+  const tall = Math.max(...d.rain.map((r) => r ?? 0)), sum = Math.max(0, ...total.filter((t) => t !== null));
+  svg.replaceChildren();
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
+  const add = (...a) => svg.appendChild(el(...a));
+
+  const panel = (title, top, h, max) => {
+    const tk = ticks(max), y = (v) => top + h - v / tk.at(-1) * h;
+    add('text', { x: 0, y: top - 26, class: 'title' }, title);
+    for (const t of tk) {
+      add('line', { x1: L, x2: W - R, y1: y(t), y2: y(t), class: t ? 'grid' : 'axis' });
+      add('text', { x: L - 6, y: y(t) + 4, 'text-anchor': 'end' }, String(t));
+    }
+    return y;
+  };
+  // Small floors keep drizzle from looking like a storm.
+  const y1 = panel(`Rain each hour (${u.name})`, T1, H1, Math.max(tall * u.per, 1 * u.per));
+  const y2 = panel(`Running total (${u.name})`, T2, H2, Math.max(sum * u.per, 2 * u.per));
+
+  // Days, in the time of the device
+  const end = d.start + n * HOUR, a = new Date(d.start);
+  for (let k = 0; ; k++) {
+    const m = +new Date(a.getFullYear(), a.getMonth(), a.getDate() + k), next = +new Date(a.getFullYear(), a.getMonth(), a.getDate() + k + 1);
+    if (m >= end) break;
+    if (m > d.start) for (const [t, h] of [[T1, H1], [T2, H2]]) add('line', { x1: x(m), x2: x(m), y1: t, y2: t + h + (t === T2 ? 6 : 0), class: 'grid' });
+    const x0 = x(Math.max(m, d.start)), x1 = x(Math.min(next, end));
+    const day = new Date(m), long = day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), short = day.toLocaleDateString(undefined, { weekday: 'short' });
+    const text = x1 - x0 > long.length * 7 + 6 ? long : x1 - x0 > 32 ? short : '';
+    if (text) add('text', { x: (x0 + x1) / 2, y: T2 + H2 + 20, 'text-anchor': 'middle' }, text);
+  }
+
+  const gap = slot > 5 ? 2 : 1, bw = Math.min(24, slot - gap), bars = [];
+  d.rain.forEach((r, k) => {
+    const bx = L + k * slot + (slot - bw) / 2;
+    if (r === null) { add('rect', { x: L + k * slot, y: T1, width: slot, height: H1, class: 'gap' }); return; }
+    const h = y1(0) - y1(r * u.per);
+    if (h < 0.3) return;
+    const c = Math.min(4, bw / 2, h), b = y1(0);
+    bars[k] = add('path', { class: 'bar', d: `M${bx},${b}V${b - h + c}q0,${-c} ${c},${-c}h${bw - 2 * c}q${c},0 ${c},${c}V${b}z` });
+  });
+
+  const pts = [[L, y2(0)]];
+  for (let k = 0; k < n && total[k] !== null; k++) pts.push([L + (k + 1) * slot, y2(total[k] * u.per)]);
+  if (pts.length > 1) {
+    const p = pts.map((q) => q.map((v) => v.toFixed(1)).join(',')).join('L'), e = pts.at(-1);
+    add('path', { class: 'area', d: `M${p}L${e[0]},${y2(0)}L${L},${y2(0)}z` });
+    add('path', { class: 'line', d: `M${p}` });
+    add('circle', { class: 'dot', cx: e[0], cy: e[1], r: 5 });
+    if (sum > 0) add('text', { class: 'value', x: e[0] - 2, y: e[1] - 10, 'text-anchor': 'end' }, u.fmt(sum));
+  }
+
+  if (d.now > d.start && d.now < end) {
+    const nx = x(d.now), anchor = nx > W - 60 ? 'end' : nx < L + 20 ? 'start' : 'middle';
+    for (const [t, h] of [[T1, H1], [T2, H2]]) add('line', { class: 'now', x1: nx, x2: nx, y1: t - 4, y2: t + h });
+    add('text', { class: 'nowtext', x: nx, y: T1 - 9, 'text-anchor': anchor }, 'Now');
+  }
+
+  // Pointer and keyboard
+  const cross = add('line', { class: 'cross', y1: T1, y2: T2 + H2, visibility: 'hidden' });
+  const dot = add('circle', { class: 'dot', r: 5, visibility: 'hidden' });
+  let at = null;
+  const hide = () => { if (at !== null) bars[at]?.classList.remove('on'); at = null; tip.hidden = true; for (const e of [cross, dot]) e.setAttribute('visibility', 'hidden'); };
+  const show = (k) => {
+    hide(); at = k = Math.max(0, Math.min(n - 1, k)); bars[k]?.classList.add('on');
+    const cx = L + (k + 0.5) * slot;
+    cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
+    if (total[k] !== null) { dot.setAttribute('cx', L + (k + 1) * slot); dot.setAttribute('cy', y2(total[k] * u.per)); dot.setAttribute('visibility', 'visible'); }
+    const line = (value, label) => { const p = document.createElement('div'), b = document.createElement('b'); b.textContent = value; p.append(b, ` ${label}`); return p; };
+    const head = document.createElement('div'); head.textContent = hourName(d.start, k);
+    tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), 'in this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), 'in total by then'));
+    tip.hidden = false;
+    const tw = tip.offsetWidth, left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
+    tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;
+  };
+  const move = (e) => { const b = svg.getBoundingClientRect(); show(Math.floor(((e.clientX - b.left) * W / b.width - L) / slot)); };
+  svg.onpointermove = svg.onpointerdown = move;
+  svg.onpointerleave = (e) => { if (e.pointerType === 'mouse') hide(); };
+  svg.onblur = hide;
+  svg.onkeydown = (e) => {
+    const from = at ?? Math.max(0, Math.floor((d.now - d.start) / HOUR));
+    const to = { ArrowRight: at === null ? from : from + 1, ArrowLeft: at === null ? from : from - 1, Home: 0, End: n - 1 }[e.key];
+    if (e.key === 'Escape') hide();
+    if (to !== undefined) { e.preventDefault(); show(to); }
+  };
+}
+
+/** "Thu, Dec 31, 4 PM – 5 PM" for hour k (0 = the first hour after the start). */
+export function hourName(start, k) {
+  const a = new Date(start + k * HOUR), b = new Date(start + (k + 1) * HOUR), h = { hour: 'numeric', ...(a.getMinutes() ? { minute: '2-digit' } : {}) };
+  return `${a.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}, ${a.toLocaleTimeString(undefined, h)} – ${b.toLocaleTimeString(undefined, h)}`;
+}

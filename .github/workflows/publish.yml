@@ -1,0 +1,53 @@
+name: Publish the newest forecast
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Whole runs (00, 06, 12, 18 UTC) are out about 2 h 45 min to 3 h 45 min after they start.
+    # GitHub often starts scheduled jobs late or skips some, hence several tries;
+    # a try that finds nothing new stops after a few seconds.
+    - cron: '7,27,47 3-5,8-10,15-17,20-22 * * *'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - name: Which run is published already
+        id: live
+        if: github.event_name == 'schedule'
+        run: |
+          run=$(curl -sf --retry 3 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/latest.json?t=$(date +%s)" | jq -r .run || true)
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: Decode the newest whole run into tiles
+        id: tiles
+        run: node scripts/build-tiles.mjs --unless "$LIVE"
+        env:
+          LIVE: ${{ steps.live.outputs.run || 'none' }}
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.tiles.outputs.built == 'true'
+        with:
+          path: site
+          retention-days: 1
+      - uses: actions/deploy-pages@v4
+        id: deploy
+        if: steps.tiles.outputs.built == 'true'

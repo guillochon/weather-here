@@ -1,0 +1,8 @@
+{
+  "name": "rain-here",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test", "tiles": "node scripts/build-tiles.mjs" },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
