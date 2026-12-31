@@ -89,6 +89,7 @@ svg#svg:focus:not(:focus-visible) { outline: none; }
 #svg .bar.past, #svg .area.past, #svg .dot.past { fill: var(--past); }
 #svg .line.past { stroke: var(--past); }
 #svg .band { fill: var(--series); opacity: .28; stroke: none; }
+#svg .band.on { opacity: .15; }
 #svg .was { fill: none; stroke: var(--series); stroke-width: 1.25; stroke-linejoin: round; }
 #svg .was.broken { stroke-width: 2; stroke-dasharray: 5 4; }
 #svg .now { stroke: var(--ink2); stroke-width: 1.5; stroke-dasharray: 6 4; }

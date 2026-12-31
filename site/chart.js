@@ -26,7 +26,7 @@ export function running(rain, split = 0) {
   });
 }
 
-// d: {least ({tall, sum}: the scales reach at least these, and they grow along), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], band ({lo, hi}: the range of the running total, null where there is none), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+// d: {least ({tall, sum}: the scales reach at least these, and they grow along), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], band ({lo, hi, end}: the range of the running total, null where there is none; from hour `end` on it is only carried on), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
@@ -75,10 +75,11 @@ export function draw(svg, tip, d) {
   });
 
   // The range of all versions of the forecast, under the lines
-  if (d.band) for (const [a, b, zero] of [[0, split, 0], [split, n, split ? total[split - 1] ?? 0 : 0]]) {
-    const up = [], down = [];
+  if (d.band) for (const [a, b, zero] of [[0, split, 0], [split, d.band.end, split ? total[split - 1] ?? 0 : 0], [d.band.end, n]]) {
+    const { lo, hi } = d.band, up = [], down = [], from = zero === undefined ? [lo[a - 1], hi[a - 1]] : [zero, zero];
+    if (a >= b || from[0] === null) continue;
     for (let k = a; k < b && d.band.lo[k] !== null; k++) { const px = (L + (k + 1) * slot).toFixed(1); up.push(`${px},${y2(d.band.hi[k] * u.per).toFixed(1)}`); down.unshift(`${px},${y2(d.band.lo[k] * u.per).toFixed(1)}`); }
-    if (up.length) add('path', { class: 'band', d: `M${L + a * slot},${y2(zero * u.per).toFixed(1)}L${up.join('L')}L${down.join('L')}z` });
+    if (up.length) add('path', { class: zero === undefined ? 'band on' : 'band', d: `M${(L + a * slot).toFixed(1)},${y2(from[0] * u.per).toFixed(1)}V${y2(from[1] * u.per).toFixed(1)}L${up.join('L')}L${down.join('L')}z` });
   }
 
   // What had been forecast: an outline of its bars, and a broken line
@@ -100,7 +101,7 @@ export function draw(svg, tip, d) {
     for (let k = a; k < b && total[k] !== null; k++) { pts.push([L + (k + 1) * slot, y2(total[k] * u.per)]); last = total[k]; }
     if (pts.length < 2) continue;
     const p = pts.map((q) => q.map((v) => v.toFixed(1)).join(',')).join('L'), e = pts.at(-1);
-    add('path', { class: `area${c}`, d: `M${p}L${e[0]},${y2(0)}L${x0},${y2(0)}z` });
+    if (c || !d.band?.next) add('path', { class: `area${c}`, d: `M${p}L${e[0]},${y2(0)}L${x0},${y2(0)}z` });
     add('path', { class: `line${c}`, d: `M${p}` });
     add('circle', { class: `dot${c}`, cx: e[0], cy: e[1], r: 5 });
     if (last > 0) labels.push({ x: e[0] - 2, y: e[1] - 10, text: u.fmt(last) + word });
@@ -145,7 +146,7 @@ export function draw(svg, tip, d) {
     const head = document.createElement('div'); head.textContent = hourName(d.start, k);
     tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : 'total by then'));
     if (was && k < split && was[k] !== null) tip.append(line(u.fmt(was[k]), 'day-ahead forecast'), line(u.fmt(wasTotal[k]), 'forecast so far'));
-    if (d.band && d.band.lo[k] !== null) tip.append(line(`${u.fmt(d.band.lo[k]).split(' ')[0]} to ${u.fmt(d.band.hi[k])}`, 'range of the total'));
+    if (d.band && d.band.lo[k] !== null) tip.append(line(`${u.fmt(d.band.lo[k]).split(' ')[0]} to ${u.fmt(d.band.hi[k])}`, k < d.band.end ? 'range of the total' : 'range, carried on'));
     tip.hidden = false;
     const tw = tip.offsetWidth, left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
     tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;

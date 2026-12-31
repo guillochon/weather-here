@@ -101,7 +101,10 @@ function band(n) {
     return set.count;
   };
   const was = fill(info.wasRange, 0, 0), next = runTime(info.run) === s.run.start ? fill(info.range, s.split, s.total[s.split - 1] ?? 0) : 0;
-  return was || next ? { lo, hi, was, next, count: next || was } : null;
+  // The other versions end before the main forecast. From there the range is carried on with the main forecast's rain.
+  let end = n;
+  if (next) { end = lo.findLastIndex((x) => x !== null) + 1; for (let k = end; k < n && s.rain[k] !== null; k++) { lo[k] = lo[k - 1] + s.rain[k]; hi[k] = hi[k - 1] + s.rain[k]; } }
+  return was || next ? { lo, hi, end, was, next, count: next || was } : null;
 }
 async function pastMaps(past, box) {
   if (!past) return {};
@@ -221,7 +224,7 @@ function renderHour() {
   const { was, wasTotal } = shown, before = !!was && b < split, old = before && !!shown.wasMaps && document.querySelector('#source input:checked').value === 'was';
   const { band } = shown, span = (a, b) => `${u.fmt(a).split(' ')[0]} to ${u.fmt(b)}`;
   $('source').classList.toggle('off', !before);
-  $('then').textContent = !before ? (byHour() && band?.next && band.lo[k] !== null ? `${band.next} forecasts: ${span(band.lo[k], band.hi[k])}` : '') : m === 'past' ? `Day-ahead forecast: ${wasTotal[b] === null ? 'missing' : u.fmt(wasTotal[b])}` : `Day-ahead: ${was[k] === null ? 'missing' : u.fmt(was[k])}, ${wasTotal[k] === null ? '–' : u.fmt(wasTotal[k])} so far`;
+  $('then').textContent = !before ? (byHour() && band?.next && band.lo[k] !== null ? `${k < band.end ? `${band.next} forecasts` : 'Range carried on'}: ${span(band.lo[k], band.hi[k])}` : '') : m === 'past' ? `Day-ahead forecast: ${wasTotal[b] === null ? 'missing' : u.fmt(wasTotal[b])}` : `Day-ahead: ${was[k] === null ? 'missing' : u.fmt(was[k])}, ${wasTotal[k] === null ? '–' : u.fmt(wasTotal[k])} so far`;
   $('hourname').textContent = title; $('here').textContent = here;
   if ($('result').classList.contains('wait')) { $('here').textContent = 'Loading…'; $('then').textContent = ''; }
   const ready = !!shown.box && shown.maps.some(Boolean);
@@ -337,7 +340,7 @@ function render() {
   const said = shown.wasTotal?.[split - 1] ?? null;
   const { band } = shown, span = (a, b) => `${u.fmt(a).split(' ')[0]} to ${u.fmt(b)}`;
   $('n3').textContent = said === null ? '' : `forecast: ${u.fmt(said)}${band?.was ? ` (${span(band.lo[split - 1], band.hi[split - 1])})` : ''}`;
-  const last = band?.next ? band.lo.findLastIndex((x) => x !== null) : -1, base = fell ?? 0; // the range ends before the main forecast does
+  const last = band?.next ? band.end - 1 : -1, base = fell ?? 0; // the range ends before the main forecast does
   $('r0').textContent = last < split ? '' : `${band.next} forecasts: ${span(Math.max(0, band.lo[last] - base), band.hi[last] - base)} by ${new Date(start + (last + 1) * HOUR).toLocaleString(undefined, { weekday: 'short', hour: 'numeric' })}`;
   $('rangekey').hidden = !band; $('rangekey').lastChild.textContent = `Range of ${band?.count} forecasts`;
   $('key').hidden = !split; $('waskey').hidden = $('th3').hidden = $('source').hidden = $('then').hidden = !shown.was; $('pastmode').hidden = !split;
