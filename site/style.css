@@ -61,7 +61,8 @@ dl dd.note { font-size: 13px; font-weight: 400; color: var(--ink2); line-height:
 @media (max-width: 480px) { dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; align-items: start; } .hero { grid-column: 1 / -1; } h2 { font-size: 16px; } }
 
 #chart { position: relative; }
-svg#svg { display: block; width: 100%; touch-action: pan-y; border-radius: 4px; }
+#chart, #player { user-select: none; -webkit-user-select: none; }
+svg#svg { display: block; width: 100%; touch-action: pan-y; border-radius: 4px; cursor: ew-resize; }
 svg#svg:focus:not(:focus-visible) { outline: none; }
 #svg text { fill: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
 #svg .title, #svg .value { fill: var(--ink); font-size: 14px; font-weight: 600; }

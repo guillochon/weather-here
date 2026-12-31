@@ -116,8 +116,20 @@ export function draw(svg, tip, d) {
     tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;
   };
   const move = (e) => { const b = svg.getBoundingClientRect(); show(Math.floor(((e.clientX - b.left) * W / b.width - L) / slot)); };
-  svg.onpointermove = svg.onpointerdown = move;
-  svg.onclick = () => { if (at !== null) d.onpick(at); };
+  // Press and drag moves the tracking line. A finger must first go sideways, as it may be scrolling the page.
+  let drag = null;
+  svg.onpointerdown = (e) => {
+    move(e); if (e.button) return;
+    drag = { x: e.clientX, on: e.pointerType === 'mouse' }; svg.setPointerCapture(e.pointerId);
+    if (drag.on) d.onpick(at);
+  };
+  svg.onpointermove = (e) => {
+    const was = at; move(e); if (!drag) return;
+    if (!drag.on && Math.abs(e.clientX - drag.x) > 5) drag.on = true; else if (!drag.on || at === was) return;
+    d.onpick(at);
+  };
+  svg.onpointerup = () => { if (drag && !drag.on) d.onpick(at); drag = null; }; // a tap
+  svg.onpointercancel = () => { drag = null; hide(); };
   svg.onpointerleave = (e) => { if (e.pointerType === 'mouse') hide(); };
   svg.onblur = hide;
   svg.onkeydown = (e) => {

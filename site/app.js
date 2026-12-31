@@ -3,6 +3,7 @@ import { newestRun, runTime, HOURS } from './lib/noaa.js';
 import { latest, rainAt, rainIn } from './lib/tiles.js';
 import { drawMap, loadBase, HALF, ZOOMS } from './map.js';
 import { addressBox } from './search.js';
+import { toHash, fromHash } from './lib/link.js';
 import { draw, hourName, running } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
@@ -209,9 +210,18 @@ function render() {
 
 const address = addressBox($('address'), $('found'), (d) => {
   name = [d.name, d.more].filter(Boolean).join(', ');
-  $('lat').value = d.lat.toFixed(4); $('lon').value = d.lon.toFixed(4); load();
+  $('lat').value = d.lat.toFixed(4); $('lon').value = d.lon.toFixed(4); keepLink(); load();
 }, () => status('The address search is not answering. You can type the latitude and longitude instead.', true));
-$('place').addEventListener('submit', (e) => { e.preventDefault(); if (address.pending) address.submit(); else load(); });
+$('place').addEventListener('submit', (e) => { e.preventDefault(); if (address.pending) address.submit(); else { keepLink(); load(); } });
+// An entered place goes into the page's link, to bookmark or share. A position from the device
+// does not, unless Show is pressed.
+function keepLink() { const p = readPlace(); if (p) history.replaceState(null, '', toHash(p)); }
+function openLink() {
+  const p = fromHash(location.hash); if (!p) return false;
+  $('lat').value = p.lat; $('lon').value = p.lon; name = p.name; address.clear(); $('address').value = name;
+  return true;
+}
+addEventListener('hashchange', () => { if (openLink()) load(); });
 for (const f of ['lat', 'lon']) $(f).addEventListener('input', () => { name = ''; address.clear(); });
 $('units').addEventListener('change', (e) => { unit = e.target.value; render(); });
 $('direct').addEventListener('click', () => { direct = true; load(); });
@@ -222,7 +232,7 @@ $('locate').addEventListener('click', () => {
     $('locate').disabled = false;
     // Three decimals, about 100 m, are plenty for a 3 km grid.
     $('lat').value = p.coords.latitude.toFixed(3); $('lon').value = p.coords.longitude.toFixed(3);
-    name = 'Your location'; address.clear(); load();
+    name = 'Your location'; address.clear(); history.replaceState(null, '', location.pathname + location.search); load();
   }, (e) => {
     $('locate').disabled = false;
     status(e.code === 1 ? 'Location is not allowed for this page. You can type the latitude and longitude instead.' : 'The location could not be found. You can type the latitude and longitude instead.', true);
@@ -238,4 +248,5 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderHour
 let width = 0;
 new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== width) { width = w; if (shown) render(); } }).observe($('chart'));
 setInterval(() => { if (!playing) render(); }, 5 * 60e3); // moves the marker for now
+openLink();
 load();
