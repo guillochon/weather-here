@@ -14,10 +14,10 @@ export function tileOf(grid, p) {
 export const tilePath = (folder, tx, ty) => `data/${folder}/${tx}-${ty}.bin`;
 
 /** The hourly rain (mm) at one point of a tile; null where it was not measured. */
-export function pointRain(buffer, tile, hours) {
+export function pointRain(buffer, tile, hours, step = STEP) {
   if (buffer.byteLength !== tile.w * tile.h * hours * 2) throw new Error('The tile has the wrong size');
   const v = new DataView(buffer), size = tile.w * tile.h;
-  return Array.from({ length: hours }, (_, h) => { const x = v.getUint16((h * size + tile.offset) * 2, true); return x === MISSING ? null : x * STEP; });
+  return Array.from({ length: hours }, (_, h) => { const x = v.getUint16((h * size + tile.offset) * 2, true); return x === MISSING ? null : x * step; });
 }
 
 export async function latest(fresh = false) {
@@ -37,6 +37,7 @@ function load(folder, tx, ty) {
       if (!r.ok) throw Object.assign(new Error(`The prepared forecast is not there (${r.status})`), { status: r.status });
       return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     })();
+    p.then((b) => { p.buffer = b; }, () => {});
     p.catch(() => kept.delete(path)); // so that it can be tried again
     kept.set(path, p);
     if (kept.size > 120) kept.delete(kept.keys().next().value); // about 45 MB
@@ -48,6 +49,15 @@ function load(folder, tx, ty) {
 export async function rainAt(grid, set, p) {
   const t = tileOf(grid, p);
   return pointRain(await load(set.folder, t.tx, t.ty), t, set.hours);
+}
+
+/** The same at once when the tile is here already; if not, null, and `then` is called when it has come. */
+export function rainNow(grid, set, p, then) {
+  if (set.failed) return null;
+  const t = tileOf(grid, p), tile = load(set.folder, t.tx, t.ty);
+  if (tile.buffer) return pointRain(tile.buffer, t, set.hours, set.step);
+  tile.then(then, () => { set.failed = true; });
+  return null;
 }
 
 /** The rain (mm) in a box of grid points: one array for each hour, rows south to north; -1 where not measured. */

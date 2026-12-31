@@ -26,7 +26,7 @@ export function running(rain, split = 0) {
   });
 }
 
-// d: {least ({tall, sum}: the scales reach at least these, and they grow along), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+// d: {least ({tall, sum}: the scales reach at least these, and they grow along), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], band ({lo, hi}: the range of the running total, null where there is none), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
@@ -34,7 +34,7 @@ export function draw(svg, tip, d) {
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
   const u = d.unit, split = d.split || 0, total = running(d.rain, split), was = d.was, wasTotal = was && running(was, split);
   const least = d.least || {};
-  const tall = least.tall = Math.max(least.tall || 0, ...d.rain.map((r) => r ?? 0), ...(was || []).map((r) => r ?? 0)), sum = least.sum = Math.max(least.sum || 0, ...total.filter((t) => t !== null), ...(wasTotal || []));
+  const tall = least.tall = Math.max(least.tall || 0, ...d.rain.map((r) => r ?? 0), ...(was || []).map((r) => r ?? 0)), sum = least.sum = Math.max(least.sum || 0, ...total.filter((t) => t !== null), ...(wasTotal || []), ...(d.band?.hi || []));
   svg.replaceChildren(); tip.hidden = true;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
   const add = (...a) => svg.appendChild(el(...a));
@@ -73,6 +73,13 @@ export function draw(svg, tip, d) {
     const c = Math.min(4, bw / 2, h), b = y1(0);
     bars[k] = add('path', { class: k < split ? 'bar past' : 'bar', d: `M${bx},${b}V${b - h + c}q0,${-c} ${c},${-c}h${bw - 2 * c}q${c},0 ${c},${c}V${b}z` });
   });
+
+  // The range of all versions of the forecast, under the lines
+  if (d.band) for (const [a, b, zero] of [[0, split, 0], [split, n, split ? total[split - 1] ?? 0 : 0]]) {
+    const up = [], down = [];
+    for (let k = a; k < b && d.band.lo[k] !== null; k++) { const px = (L + (k + 1) * slot).toFixed(1); up.push(`${px},${y2(d.band.hi[k] * u.per).toFixed(1)}`); down.unshift(`${px},${y2(d.band.lo[k] * u.per).toFixed(1)}`); }
+    if (up.length) add('path', { class: 'band', d: `M${L + a * slot},${y2(zero * u.per).toFixed(1)}L${up.join('L')}L${down.join('L')}z` });
+  }
 
   // What had been forecast: an outline of its bars, and a broken line
   let said = null;
@@ -138,6 +145,7 @@ export function draw(svg, tip, d) {
     const head = document.createElement('div'); head.textContent = hourName(d.start, k);
     tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : 'total by then'));
     if (was && k < split && was[k] !== null) tip.append(line(u.fmt(was[k]), 'day-ahead forecast'), line(u.fmt(wasTotal[k]), 'forecast so far'));
+    if (d.band && d.band.lo[k] !== null) tip.append(line(`${u.fmt(d.band.lo[k]).split(' ')[0]} to ${u.fmt(d.band.hi[k])}`, 'range of the total'));
     tip.hidden = false;
     const tw = tip.offsetWidth, left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
     tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;

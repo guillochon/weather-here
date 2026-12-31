@@ -10,8 +10,12 @@ export function runId(ms) { // e.g. 2026123112
 }
 export const runTime = (id) => Date.UTC(+id.slice(0, 4), +id.slice(4, 6) - 1, +id.slice(6, 8), +id.slice(8, 10));
 
-export function fileUrl(id, h) {
-  const hh = id.slice(8);
+export const MEMBERS = 5;       // other versions of the forecast, for its range
+export const MEMBER_HOURS = 60; // how far those go
+/** member: 0 is the main forecast, 1 to 5 the others. */
+export function fileUrl(id, h, member = 0) {
+  const hh = id.slice(8), m = `m00${member}`;
+  if (member) return `${BUCKET}/rrfsens.${id.slice(0, 8)}/${hh}/${m}/rrfs.t${hh}z.${m}.2dfldnomads.3km.f${String(h).padStart(3, '0')}.conus.grib2`;
   return `${BUCKET}/rrfs.${id.slice(0, 8)}/${hh}/rrfs.t${hh}z.2dfld.3km.f${String(h).padStart(3, '0')}.conus.grib2`;
 }
 
@@ -62,8 +66,8 @@ export function rainRange(idx, h) {
 }
 
 /** The GRIB2 message with the rain of hour h. */
-export async function rainMessage(id, h) {
-  const url = fileUrl(id, h), i = await get(url + '.idx');
+export async function rainMessage(id, h, member = 0) {
+  const url = fileUrl(id, h, member), i = await get(url + '.idx');
   if (!i.ok) throw new Error(`Hour ${h} is not there`);
   const { start, end } = rainRange(await i.text(), h);
   const r = await get(url, { headers: { Range: `bytes=${start}-${end}` } });

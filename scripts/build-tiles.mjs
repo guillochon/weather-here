@@ -7,7 +7,7 @@ import { mkdir, writeFile, readFile, readdir, rm, appendFile } from 'node:fs/pro
 import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { decode } from '../site/lib/grib2.js';
-import { newestRun, rainMessage, runTime, runId, dayAhead, HOURS, pool } from '../site/lib/noaa.js';
+import { newestRun, rainMessage, runTime, runId, dayAhead, HOURS, MEMBERS, MEMBER_HOURS, pool } from '../site/lib/noaa.js';
 import { TILE, STEP, tilePath } from '../site/lib/tiles.js';
 import { measured, mrmsUrl, MISSING } from './mrms.mjs';
 
@@ -91,7 +91,47 @@ if (obsEnd) await pool(range(PAST), 6, async (k) => {
     was[k] = steps(d.values, 'Day-ahead');
   } catch (e) { console.warn(`::warning::Day-ahead forecast, ${from} hour ${h}: ${e.message}`); lost++; was[k] = new Uint16Array(grid.nx * grid.ny).fill(MISSING); }
 });
-for (const f of await readdir(cache)) if (!used.has(f)) await rm(new URL(f, cache));
+
+// The other versions of the forecast: how far apart their running totals are. For every hour, the
+// lowest and the highest total so far, counted from the first hour, in steps of 1/4 mm.
+const WIDE_STEP = 0.25;
+const file = (from, h, m) => `rrfs-${from}-m${m}-${h}`;
+/** Of the members, those with every hour there. */
+async function whole(hours) {
+  const bad = new Set();
+  await pool(range(MEMBERS).flatMap((m) => hours.map((x) => [m + 1, x])), 6, async ([m, [from, h]]) => {
+    if (bad.has(m)) return;
+    try { await keep(file(from, h, m), async () => Buffer.from(await rainMessage(from, h, m))); }
+    catch (e) { bad.add(m); console.warn(`::warning::Version ${m} of ${from}, hour ${h}: ${e.message}`); }
+  });
+  return range(MEMBERS).map((m) => m + 1).filter((m) => !bad.has(m));
+}
+/** hours: [[run, hour]...]; main: the same hours of the main forecast, as steps. -> {count, slots}, slots: the
+ * growth of the lowest total in every hour, then that of the highest. */
+async function spread(hours, main) {
+  const members = await whole(hours);
+  if (members.length < 3) return null;
+  const size = grid.nx * grid.ny, sums = [...members, 0].map(() => new Float32Array(size)), n = hours.length, slots = new Array(2 * n);
+  let lo = new Uint16Array(size), hi = new Uint16Array(size);
+  for (let k = 0; k < n; k++) {
+    const [from, h] = hours[k];
+    for (const [q, m] of members.entries()) {
+      const d = decode(new Uint8Array(await keep(file(from, h, m)))), s = sums[q];
+      if (JSON.stringify(grid) !== JSON.stringify(d.grid)) throw new Error(`Version ${m} has another grid`);
+      for (let i = 0; i < size; i++) s[i] += d.values[i];
+    }
+    const s = sums.at(-1), v = main[k];
+    for (let i = 0; i < size; i++) if (v[i] !== MISSING) s[i] += v[i] * STEP;
+    const low = slots[k] = new Uint16Array(size), high = slots[n + k] = new Uint16Array(size);
+    for (let i = 0; i < size; i++) {
+      let a = Infinity, b = 0;
+      for (const s of sums) { const x = s[i]; if (x < a) a = x; if (x > b) b = x; }
+      a = Math.floor(a / WIDE_STEP); b = Math.ceil(b / WIDE_STEP);
+      low[i] = a - lo[i]; high[i] = b - hi[i]; lo[i] = a; hi[i] = b;
+    }
+  }
+  return { count: sums.length, slots };
+}
 
 await rm(new URL('data/', site), { recursive: true, force: true });
 async function cut(folder, hours) {
@@ -109,8 +149,23 @@ async function cut(folder, hours) {
 }
 await cut(run, forecast);
 const info = { id, run, start: new Date(runTime(run)).toISOString(), hours: HOURS, grid };
-if (obsEnd && gaps < PAST) { info.past = { folder: `past-${runId(obsEnd)}`, end: new Date(obsEnd).toISOString(), hours: PAST }; await cut(info.past.folder, past); }
-if (info.past && lost < PAST) { info.was = { folder: `was-${runId(obsEnd)}`, hours: PAST }; await cut(info.was.folder, was); }
+if (obsEnd && gaps < PAST) {
+  const end = runId(obsEnd);
+  info.past = { folder: `past-${end}`, end: new Date(obsEnd).toISOString(), hours: PAST }; await cut(info.past.folder, past); past.length = 0;
+  if (lost < PAST) { info.was = { folder: `was-${end}`, hours: PAST }; await cut(info.was.folder, was); }
+  // The ranges begin where the running totals on the page do: with the first measured hour, and after the last.
+  const first = (obsEnd - runTime(run)) / HOUR + 1;
+  const range1 = async (name, hours, main) => {
+    if (!hours.length) return;
+    try {
+      const s = await spread(hours, main);
+      if (s) { info[name] = { folder: `${name}-${id}`, hours: 2 * hours.length, step: WIDE_STEP, count: s.count }; await cut(info[name].folder, s.slots); }
+    } catch (e) { console.warn(`::warning::Range, ${name}: ${e.message}`); }
+  };
+  if (!lost) await range1('wasRange', range(PAST).map((k) => { const d = dayAhead(obsEnd - (PAST - 1 - k) * HOUR); return [d.id, d.h]; }), was);
+  if (first >= 1) await range1('range', range(Math.max(0, MEMBER_HOURS - first + 1)).map((k) => [run, first + k]), forecast.slice(first - 1));
+}
+for (const f of await readdir(cache)) if (!used.has(f)) await rm(new URL(f, cache));
 await writeFile(new URL('data/latest.json', site), JSON.stringify(info));
 await say(true);
-console.log(`${id}: ${read} new downloads, ${gaps} measured and ${lost} day-ahead hours missing`);
+console.log(`${id}: ${read} new downloads, ${gaps} measured and ${lost} day-ahead hours missing; ${info.wasRange?.count ?? 0} and ${info.range?.count ?? 0} forecasts in the ranges`);
