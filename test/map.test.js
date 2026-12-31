@@ -39,6 +39,10 @@ test('coasts, roads, borders and towns are where they should be', () => {
   assert.deepEqual(index.grid, grid);
   for (const [what, layers, lat, lon] of [
     ['Point Loma, San Diego', ['coast'], 32.665, -117.242],
+    ['Coronado, on San Diego Bay', ['coast'], 32.699, -117.168],
+    ['Embarcadero, San Francisco', ['coast'], 37.795, -122.392],
+    ['Battery Park, New York', ['coast'], 40.7010, -74.0165],
+    ['Navy Pier, Chicago', ['coast'], 41.8917, -87.6050],
     ['I-5 at I-8, San Diego', ['main'], 32.7600, -117.2045],
     ['I-90 at I-94, Chicago', ['main'], 41.8757, -87.6455],
     ['Golden Gate Bridge', ['main', 'minor'], 37.8199, -122.4783],

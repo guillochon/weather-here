@@ -53,7 +53,7 @@ function overlay(d, g, colors, dark) {
   for (const [k, w, col, cw, cc, a] of [
     ['county', 1, ink, 0, '', 0.35], ['state', 1.5, ink, 3, surface, 0.8],
     ['minor', 1.1 * zoom, road, 1.1 * zoom + 1, edge, wide ? 0.7 : 0.9], ['main', 2.2 * zoom, road, 2.2 * zoom + 1.6, edge, 1],
-    ['coast', 1.6, ink, 3.2, surface, 1], ['country', 2.2, ink, 4, surface, 1]]) {
+    ['coast', 1.4, ink, 2.8, surface, 1], ['country', 2.2, ink, 4, surface, 1]]) {
     c.globalAlpha = a;
     if (cw) { c.strokeStyle = cc; c.lineWidth = cw / s; for (const t of d.base) c.stroke(t[k]); }
     c.strokeStyle = col; c.lineWidth = w / s; for (const t of d.base) c.stroke(t[k]);

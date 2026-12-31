@@ -14,16 +14,18 @@ export function unzip(file) {
   return out;
 }
 
-/** Records as {props, parts: [[ [lon, lat], ... ], ...]} for lines and polygons. */
-export function* shapes(file) {
+/** Records as {props, parts: [[ [lon, lat], ... ], ...]} for lines and polygons, if they touch
+ * box: [west, south, east, north]. */
+export function* shapes(file, box = [-181, -91, 181, 91]) {
   const z = unzip(file), s = z.shp(), t = z.dbf();
   const head = t.readUInt16LE(8), row = t.readUInt16LE(10), fields = [];
   for (let o = 32, at = 1; t[o] !== 13; o += 32) { const name = t.toString('latin1', o, o + 11).replace(/\0.*/, ''); fields.push([name, at, t[o + 16]]); at += t[o + 16]; }
   for (let o = 100, k = 0; o < s.length; k++) {
-    const len = s.readInt32BE(o + 4) * 2, c = o + 8, props = {};
-    for (const [n, at, w] of fields) props[n] = t.toString('utf8', head + k * row + at, head + k * row + at + w).trim();
+    const len = s.readInt32BE(o + 4) * 2, c = o + 8;
     const type = s.readInt32LE(c);
-    if (type === 3 || type === 5) {
+    if ((type === 3 || type === 5) && s.readDoubleLE(c + 4) < box[2] && s.readDoubleLE(c + 20) > box[0] && s.readDoubleLE(c + 12) < box[3] && s.readDoubleLE(c + 28) > box[1]) {
+      const props = {};
+      for (const [n, at, w] of fields) props[n] = t.toString('utf8', head + k * row + at, head + k * row + at + w).trim();
       const np = s.readInt32LE(c + 36), n = s.readInt32LE(c + 40), p0 = c + 44 + 4 * np, parts = [];
       for (let p = 0; p < np; p++) {
         const a = s.readInt32LE(c + 44 + 4 * p), b = p + 1 < np ? s.readInt32LE(c + 48 + 4 * p) : n, l = [];

@@ -3,7 +3,9 @@
 //   node scripts/build-basemap.mjs FOLDER
 // FOLDER holds
 //   census/  cb_2023_us_county_500k.zip and tl_2024_*_prisecroads.zip  (www2.census.gov/geo/tiger)
-//   ne/      ne_10m_{coastline,lakes,admin_0_boundary_lines_land,admin_1_states_provinces_lines,roads}.geojson
+//   coast/   coastlines-split-4326.zip  (osmdata.openstreetmap.de, from OpenStreetMap, ODbL): it follows
+//            the bays and harbors, which the Census outlines treat as land
+//   ne/      ne_10m_{lakes,admin_0_boundary_lines_land,admin_1_states_provinces_lines,roads}.geojson
 //            (github.com/nvkelso/natural-earth-vector), for Canada, Mexico and the big lakes
 //   geo/     cities5000.zip  (download.geonames.org/export/dump, CC BY 4.0)
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs';
@@ -61,9 +63,33 @@ function split(l, test) {
   out.push([was, run]);
   return out.filter(([, r]) => r.length > 1);
 }
+/** Cut detours that come back to within 170 m inside 3 km: piers, slips and narrow creeks. */
+function noPiers(l) {
+  const p = dense(l, 1), out = [p[0]];
+  for (let k = 0; k < p.length - 1;) {
+    let to = k + 1;
+    for (let j = Math.min(p.length - 1, k + 40); j > k + 5; j--) if (Math.hypot(p[j][0] - p[k][0], p[j][1] - p[k][1]) < 2.3) { to = j; break; }
+    k = to; out.push(p[k]);
+  }
+  return out;
+}
+/** Join lines that share an end, so that small islands can be told from pieces of a coast. */
+function join2(lines) {
+  const at = new Map(), used = new Set(), out = [], add = (q, l) => { const k = String(q); if (!at.has(k)) at.set(k, []); at.get(k).push(l); };
+  for (const l of lines) if (l.length > 1) add(l[0], l);
+  const ends = new Set(lines.map((l) => String(l.at(-1))));
+  const go = (l) => {
+    const r = [...l]; used.add(l);
+    for (;;) { const n = (at.get(String(r.at(-1))) || []).find((x) => !used.has(x)); if (!n) break; used.add(n); for (let k = 1; k < n.length; k++) r.push(n[k]); }
+    out.push(r);
+  };
+  for (const l of lines) if (l.length > 1 && !used.has(l) && !ends.has(String(l[0]))) go(l);
+  for (const l of lines) if (l.length > 1 && !used.has(l)) go(l);
+  return out;
+}
 const far = (lines, mask) => lines.flatMap((l) => split(l, (p) => mask.near(p)).filter(([on, r]) => !on && r.length > 3).map(([, r]) => r));
 
-// Counties of the 48 states. An edge of one county is a coast or the national border, an edge
+// Counties of the 48 states. An edge of one county is a shore or the national border, an edge
 // of two is a county line, or a state line if their states differ.
 const SKIP = new Set(['02', '15', '60', '66', '69', '72', '78']);
 const edges = new Map();
@@ -93,9 +119,14 @@ function chain(keep) {
 const outer = chain((s) => s.length === 1), usMask = new Mask(Q); for (const l of outer) usMask.add(l);
 const borderNE = layer('admin_0_boundary_lines_land'), borderMask = new Mask(Q); for (const l of borderNE) borderMask.add(l);
 const L = { coast: [], country: [], state: chain((s) => s.length > 1 && s.some((x) => x !== s[0])), county: chain((s) => s.length > 1 && s.every((x) => x === s[0])) };
-for (const l of outer) for (const [on, r] of split(l, (p) => borderMask.near(p))) L[on ? 'country' : 'coast'].push(r);
+for (const l of outer) for (const [on, r] of split(l, (p) => borderMask.near(p))) if (on) L.country.push(r);
+// The sea from OpenStreetMap, the Great Lakes from the counties, other big lakes from Natural Earth
+for (const { parts: ls } of shapes(join(dir, 'coast', 'coastlines-split-4326.zip'), [-140, 15, -55, 58])) for (const l of ls) L.coast.push(l.map(put));
+L.coast = join2(L.coast);
+const great = new Mask(Q); for (const l of layer('lakes', (p) => /^(Lake )?(Superior|Michigan|Huron|Erie|Ontario|Saint Clair|St\.? Clair)$/i.test(p.name || ''))) great.add(l);
+for (const l of outer) for (const [on, r] of split(l, (p) => great.near(p) && !borderMask.near(p))) if (on) L.coast.push(r);
 L.country.push(...far(borderNE, usMask));
-L.coast.push(...far([...layer('coastline'), ...layer('lakes', (p) => p.scalerank <= 6)], usMask));
+L.coast.push(...far(layer('lakes', (p) => p.scalerank <= 6), usMask));
 L.state.push(...far(layer('admin_1_states_provinces_lines', (p) => !/^US/.test(p.ADM0_A3 || p.adm0_a3)), usMask));
 
 // Roads: motorways first, so that they win where two names share a road, and one line for both carriageways.
@@ -142,7 +173,9 @@ const tile = (x, y) => { // tiles meet half-way between grid points
 };
 const delta = (s) => s.flatMap((q, k) => (k ? [q[0] - s[k - 1][0], q[1] - s[k - 1][1]] : q));
 for (const [name, lines] of Object.entries({ ...L, ...roads })) for (const line of lines) {
-  const s = simplify(line).map((q) => q.map(Math.round)); if (s.length < 2) continue;
+  const shut = line[0][0] === line.at(-1)[0] && line[0][1] === line.at(-1)[1];
+  if (name === 'coast' && shut && Math.abs(line.reduce((t, q, k) => (k ? t + line[k - 1][0] * q[1] - q[0] * line[k - 1][1] : 0), 0)) / 2 < 36) continue; // islets under 0.2 km2
+  const s = simplify(name === 'coast' ? noPiers(line) : line, name === 'coast' ? 1.2 : TOL).map((q) => q.map(Math.round)); if (s.length < 2) continue;
   if (s.length < 5 && Math.hypot(s[0][0] - s.at(-1)[0], s[0][1] - s.at(-1)[1]) < 2 * TOL) continue; // specks
   const p = dense(s, T / 4).map((q) => q.map(Math.round)); // long straight lines must not jump over a tile
   let run = [p[0]], t = tile(...p[0]);
