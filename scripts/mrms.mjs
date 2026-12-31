@@ -1,4 +1,5 @@
-// NOAA's measured rain: MRMS "MultiSensor QPE", radar corrected with gauges, hourly on a 0.01 degree grid.
+// NOAA's measured rain: MRMS "MultiSensor QPE", radar corrected with gauges, hourly on a 0.01 degree grid;
+// and whether it was snow: MRMS "PrecipFlag", every two minutes on the same grid.
 import { gunzip, inflate } from 'node:zlib';
 import { promisify } from 'node:util';
 import { fromGrid } from '../site/lib/grid.js';
@@ -54,8 +55,7 @@ export async function decodeMrms(b) {
 }
 
 let where = null; // for each forecast point, the MRMS cell it is in
-/** The mean of the 3 x 3 cells (about 3 km) around each forecast point, in steps of 1/64 mm. */
-export function onto(grid, m) {
+function cells(grid, m) {
   const key = [m.ni, m.nj, m.lat, m.lon, m.step].join();
   if (where?.key !== key) {
     const at = new Int32Array(grid.nx * grid.ny);
@@ -65,10 +65,15 @@ export function onto(grid, m) {
     }
     where = { key, at };
   }
-  const top = m.raw.BYTES_PER_ELEMENT === 1 ? 256 : 65536, mm = new Float32Array(top), out = new Uint16Array(where.at.length);
+  return where.at;
+}
+/** The mean of the 3 x 3 cells (about 3 km) around each forecast point, in steps of 1/64 mm. */
+export function onto(grid, m) {
+  const at = cells(grid, m);
+  const top = m.raw.BYTES_PER_ELEMENT === 1 ? 256 : 65536, mm = new Float32Array(top), out = new Uint16Array(at.length);
   for (let x = 0; x < top; x++) { const v = m.value(x); mm[x] = v < 0 ? -1 : v; } // -3: no radar or gauge sees it
   for (let k = 0; k < out.length; k++) {
-    const c = where.at[k]; let s = 0, n = 0;
+    const c = at[k]; let s = 0, n = 0;
     if (c >= 0) for (let y = -m.ni; y <= m.ni; y += m.ni) for (let x = -1; x < 2; x++) { const v = mm[m.raw[c + y + x]]; if (v >= 0) { s += v; n++; } }
     out[k] = n ? Math.min(MISSING - 1, Math.round(s / n * 64)) : MISSING;
   }
@@ -82,4 +87,33 @@ export async function measured(grid, end, passes = [2, 1]) {
     if (r.ok) return { pass, data: onto(grid, await decodeMrms(await unzip(Buffer.from(await r.arrayBuffer())))) };
   }
   return null;
+}
+
+export const ALL = 200, UNKNOWN = 255; // shares of snow are in steps of 1/200
+/** maps: some moments of PrecipFlag. For each forecast point, how much of the time it was snow among the cells
+ * around it with rain or snow; UNKNOWN where the radar saw neither. */
+export function snowShare(grid, maps) {
+  const wet = new Uint8Array(grid.nx * grid.ny), snow = new Uint8Array(wet.length);
+  for (const m of maps) {
+    const at = cells(grid, m), kind = new Uint8Array(256); // 0: nothing seen, 1: rain or hail, 2: snow
+    if (m.raw.BYTES_PER_ELEMENT !== 1) throw new Error('MRMS: unexpected kinds of rain');
+    for (let x = 0; x < 256; x++) { const v = Math.round(m.value(x)); kind[x] = v === 3 ? 2 : v > 0 ? 1 : 0; }
+    for (let k = 0; k < wet.length; k++) {
+      const c = at[k]; if (c < 0) continue;
+      for (let y = -m.ni; y <= m.ni; y += m.ni) for (let x = -1; x < 2; x++) { const q = kind[m.raw[c + y + x]]; if (q) { wet[k]++; if (q === 2) snow[k]++; } }
+    }
+  }
+  return wet.map((n, k) => (n ? Math.round(snow[k] / n * ALL) : UNKNOWN));
+}
+
+export const MOMENTS = [8, 22, 38, 52]; // minutes into the hour
+/** The share of snow in the hour that ends at `end`. */
+export async function measuredSnow(grid, end) {
+  const maps = [], id = runId(end - 3600e3), p = 'PrecipFlag_00.00';
+  for (const min of MOMENTS) {
+    const r = await get(`${MRMS}/CONUS/${p}/${id.slice(0, 8)}/MRMS_${p}_${id.slice(0, 8)}-${id.slice(8)}${String(min).padStart(2, '0')}00.grib2.gz`);
+    if (r.ok) maps.push(await decodeMrms(await unzip(Buffer.from(await r.arrayBuffer()))));
+  }
+  if (maps.length < 2) throw new Error('the kind of rain is not there');
+  return snowShare(grid, maps);
 }

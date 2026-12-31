@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { png, mrmsUrl } from '../scripts/mrms.mjs';
+import { png, mrmsUrl, snowShare, UNKNOWN } from '../scripts/mrms.mjs';
 
 // A 16-bit gray PNG whose rows use each of the five filters in turn
 function make(w, h, value) {
@@ -28,4 +28,13 @@ test('PNG: every row filter is undone', async () => {
 
 test('the file of a measured hour is named by its end', () => {
   assert.equal(mrmsUrl(Date.UTC(2027, 0, 1), 2), 'https://noaa-mrms-pds.s3.amazonaws.com/CONUS/MultiSensor_QPE_01H_Pass2_00.00/20270101/MRMS_MultiSensor_QPE_01H_Pass2_00.00_20270101-000000.grib2.gz');
+});
+
+test('the share of snow counts only cells with rain or snow', () => {
+  const grid = { nx: 1, ny: 1, lat1: 40, lon1: 260, lov: 260, dx: 3000, dy: 3000, latin1: 38.5, latin2: 38.5, radius: 6371229 };
+  const m = (raw) => ({ ni: 5, nj: 5, lat: 40.02, lon: -100.02, step: 0.01, raw: Uint8Array.from(raw), value: (x) => x - 3 }); // 0: out of reach, 3: dry
+  const all = (v) => new Array(25).fill(v), some = all(3); some[12] = 6; some[13] = 4; some[0] = 4; // snow in the middle, rain beside it, rain out of reach
+  assert.deepEqual([...snowShare(grid, [m(all(3)), m(all(0))])], [UNKNOWN]);
+  assert.deepEqual([...snowShare(grid, [m(some), m(all(3))])], [100]);
+  assert.deepEqual([...snowShare(grid, [m(some), m(all(6))])], [Math.round(10 / 11 * 200)]);
 });

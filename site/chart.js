@@ -1,4 +1,5 @@
-// Two charts over one time axis: rain in each hour (bars), and the running total (line).
+// Two charts over one time axis: rain in each hour with the snow of it on top (bars), and the running total (line).
+// Snow is counted as the water it melts to, so that rain and snow add up.
 const NS = 'http://www.w3.org/2000/svg';
 const HOUR = 3600e3;
 const el = (tag, attrs = {}, text) => {
@@ -38,13 +39,14 @@ export function scale(least, name, ...values) {
   return least[name];
 }
 
-// d: {least (see scale), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], band ({lo, hi, end}: the range of the running total, null where there is none; from hour `end` on it is only carried on), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+// d: {least (see scale), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], with melted snow, snow: [mm | null], the part of it that is snow, band ({lo, hi, end}: the range of the running total, null where there is none; from hour `end` on it is only carried on), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
   const small = W < 480, T1 = 42, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, H = T2 + H2 + 28;
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
   const u = d.unit, split = d.split || 0, total = running(d.rain, split), was = d.was, wasTotal = was && running(was, split);
+  let s = 0; const snow = d.rain.map((r, k) => Math.min(r ?? 0, d.snow?.[k] ?? 0)), snowTotal = snow.map((x) => (s += x));
   const least = d.least || {};
   const tall = scale(least, 'tall', ...d.rain.map((r) => r ?? 0), ...(was || []).map((r) => r ?? 0)), sum = scale(least, 'sum', 0, ...total.filter((t) => t !== null), ...(wasTotal || []), ...(d.band?.hi || []));
   svg.replaceChildren(); tip.hidden = true;
@@ -61,7 +63,7 @@ export function draw(svg, tip, d) {
     return y;
   };
   // Small floors keep drizzle from looking like a storm.
-  const y1 = panel(`Rain each hour (${u.name})`, T1, H1, Math.max(tall * u.per, 1 * u.per));
+  const y1 = panel(`Rain and snow each hour (${u.name})`, T1, H1, Math.max(tall * u.per, 1 * u.per));
   const y2 = panel(`Running total (${u.name})`, T2, H2, Math.max(sum * u.per, 2 * u.per));
 
   // Days, in the time of the device
@@ -82,8 +84,12 @@ export function draw(svg, tip, d) {
     if (r === null) { add('rect', { x: L + k * slot, y: T1, width: slot, height: H1, class: 'gap' }); return; }
     const h = y1(0) - y1(r * u.per);
     if (h < 0.3) return;
-    const c = Math.min(4, bw / 2, h), b = y1(0);
-    bars[k] = add('path', { class: k < split ? 'bar past' : 'bar', d: `M${bx},${b}V${b - h + c}q0,${-c} ${c},${-c}h${bw - 2 * c}q${c},0 ${c},${c}V${b}z` });
+    // From the bottom: rain, a small gap, snow. Only the top is round.
+    const top = y1(0) - h, hs = snow[k] / r * h, both = hs >= 0.5 && h - hs >= 0.5, cut = both ? top + hs : hs >= 0.5 ? y1(0) : top;
+    const block = (c, a, b, round) => { const q = round ? Math.min(4, bw / 2, b - a) : 0; return add('path', { class: c, d: `M${bx},${b}V${a + q}q0,${-q} ${q},${-q}h${bw - 2 * q}q${q},0 ${q},${q}V${b}z` }); };
+    bars[k] = [];
+    if (cut < y1(0)) bars[k].push(block(k < split ? 'bar past' : 'bar', cut, y1(0), !both));
+    if (cut > top) bars[k].push(block('bar snow', top, both ? Math.max(top + 0.5, cut - (hs > 3 ? 1 : 0)) : cut, true));
   });
 
   // The range of all versions of the forecast, under the lines
@@ -92,6 +98,13 @@ export function draw(svg, tip, d) {
     if (a >= b || from[0] === null) continue;
     for (let k = a; k < b && d.band.lo[k] !== null; k++) { const px = (L + (k + 1) * slot).toFixed(1); up.push(`${px},${y2(d.band.hi[k] * u.per).toFixed(1)}`); down.unshift(`${px},${y2(d.band.lo[k] * u.per).toFixed(1)}`); }
     if (up.length) add('path', { class: zero === undefined ? 'band on' : 'band', d: `M${(L + a * slot).toFixed(1)},${y2(from[0] * u.per).toFixed(1)}V${y2(from[1] * u.per).toFixed(1)}L${up.join('L')}L${down.join('L')}z` });
+  }
+
+  // The snow in the running total: its top part, down from the line
+  if (snowTotal[n - 1] > 0) {
+    const up = [], down = [];
+    total.forEach((t, k) => { if (t === null) return; const px = (L + (k + 1) * slot).toFixed(1); up.push(`${px},${y2(t * u.per).toFixed(1)}`); down.unshift(`${px},${y2(Math.max(0, t - snowTotal[k]) * u.per).toFixed(1)}`); });
+    if (up.length) add('path', { class: 'snowarea', d: `M${L},${y2(0)}L${up.join('L')}L${down.join('L')}z` });
   }
 
   // What had been forecast: an outline of its bars, and a broken line
@@ -135,11 +148,12 @@ export function draw(svg, tip, d) {
   for (const [t, h] of [[T1, H1], [T2, H2]]) track.append(el('line', { x1: 0, x2: 0, y1: t - 6, y2: t + h }), el('path', { d: `M-5,${t - 8}h10l-5,7z` }));
   const spot = track.appendChild(el('circle', { class: 'dot', r: 5 }));
   let lit = null;
+  const mark = (k, c, on) => { for (const b of bars[k] || []) b.classList.toggle(c, on); };
   const head = (k) => {
-    if (lit !== null) bars[lit]?.classList.remove('at');
+    if (lit !== null) mark(lit, 'at', false);
     lit = k; track.setAttribute('visibility', k === null ? 'hidden' : 'visible');
     if (k === null) return;
-    bars[k]?.classList.add('at'); track.setAttribute('transform', `translate(${L + (k + 1) * slot},0)`);
+    mark(k, 'at', true); track.setAttribute('transform', `translate(${L + (k + 1) * slot},0)`);
     spot.setAttribute('visibility', total[k] === null ? 'hidden' : 'inherit');
     if (total[k] !== null) spot.setAttribute('cy', y2(total[k] * u.per));
   };
@@ -148,15 +162,16 @@ export function draw(svg, tip, d) {
   const cross = add('line', { class: 'cross', y1: T1, y2: T2 + H2, visibility: 'hidden' });
   const dot = add('circle', { class: 'dot', r: 5, visibility: 'hidden' });
   let at = null;
-  const hide = () => { if (at !== null) bars[at]?.classList.remove('on'); at = null; tip.hidden = true; for (const e of [cross, dot]) e.setAttribute('visibility', 'hidden'); };
+  const hide = () => { if (at !== null) mark(at, 'on', false); at = null; tip.hidden = true; for (const e of [cross, dot]) e.setAttribute('visibility', 'hidden'); };
   const show = (k) => {
-    hide(); at = k = Math.max(0, Math.min(n - 1, k)); bars[k]?.classList.add('on');
+    hide(); at = k = Math.max(0, Math.min(n - 1, k)); mark(k, 'on', true);
     const cx = L + (k + 0.5) * slot;
     cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
     if (total[k] !== null) { dot.setAttribute('cx', L + (k + 1) * slot); dot.setAttribute('cy', y2(total[k] * u.per)); dot.setAttribute('visibility', 'visible'); }
     const line = (value, label) => { const p = document.createElement('div'), b = document.createElement('b'); b.textContent = value; p.append(b, ` ${label}`); return p; };
     const head = document.createElement('div'); head.textContent = hourName(d.start, k);
     tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : 'total by then'));
+    if (total[k] !== null && u.shows(snowTotal[k])) tip.append(line(`${u.fmt(snow[k])}, ${u.fmt(snowTotal[k])}`, 'of these as snow'));
     if (was && k < split && was[k] !== null) tip.append(line(u.fmt(was[k]), 'day-ahead forecast'), line(u.fmt(wasTotal[k]), 'forecast so far'));
     if (d.band && d.band.lo[k] !== null) tip.append(line(`${u.fmt(d.band.lo[k]).split(' ')[0]} to ${u.fmt(d.band.hi[k])}`, k < d.band.end ? 'range of the total' : 'range, carried on'));
     tip.hidden = false;

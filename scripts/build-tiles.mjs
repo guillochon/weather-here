@@ -7,9 +7,9 @@ import { mkdir, writeFile, readFile, readdir, rm, appendFile } from 'node:fs/pro
 import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { decode } from '../site/lib/grib2.js';
-import { newestRun, rainMessage, runTime, runId, dayAhead, HOURS, MEMBERS, MEMBER_HOURS, pool } from '../site/lib/noaa.js';
+import { newestRun, rainMessage, runTime, runId, dayAhead, fresh, HOURS, MEMBERS, MEMBER_HOURS, pool } from '../site/lib/noaa.js';
 import { TILE, STEP, tilePath } from '../site/lib/tiles.js';
-import { measured, mrmsUrl, MISSING } from './mrms.mjs';
+import { measured, measuredSnow, mrmsUrl, MISSING, ALL, UNKNOWN } from './mrms.mjs';
 
 const zip = promisify(gzip), unzip = promisify(gunzip), HOUR = 3600e3, PAST = 72;
 const arg = (n) => { const k = process.argv.indexOf(n); return k > 0 ? process.argv[k + 1] : ''; };
@@ -68,6 +68,19 @@ function steps(values, what) {
   return q;
 }
 
+/** The snow in the rain q, both in steps. The model works out its snow a little differently, so that it can be more than all the rain. */
+function part(values, q) {
+  const s = new Uint16Array(q.length);
+  for (let i = 0; i < q.length; i++) { const x = Math.round(values[i] / STEP); if (!(x >= 0)) throw new Error(`Impossible snow, ${values[i]} mm`); s[i] = Math.min(x, q[i]); }
+  return s;
+}
+const nothing = () => new Uint16Array(grid.nx * grid.ny).fill(MISSING);
+async function snowOf(from, h, q) {
+  const d = decode(new Uint8Array(await keep(`snow-${from}-${h}`, async () => Buffer.from(await rainMessage(from, h, 0, 'snow')))));
+  if (JSON.stringify(grid) !== JSON.stringify(d.grid)) throw new Error('Snow on another grid');
+  return part(d.values, q);
+}
+
 // The measurements. An hour from pass 1 is read again until pass 2 is out.
 const past = new Array(PAST);
 let gaps = 0;
@@ -80,6 +93,22 @@ if (obsEnd) await pool(range(PAST), 4, async (k) => {
   } catch (e) { console.warn(`::warning::Measured rain, ${name}: ${e.message}`); }
   if (b) past[k] = numbers(b); else { gaps++; past[k] = new Uint16Array(grid.nx * grid.ny).fill(MISSING); }
 });
+// How much of it was snow. Where the radar saw no rain or snow although some was measured, often behind mountains,
+// it is snow when the air was at 0.5 degrees C or less in a fresh forecast; where the radar does see, that agrees with it at 94% of the points.
+const COLD = 273.65;
+async function pastSnow(k) {
+  const end = obsEnd - (PAST - 1 - k) * HOUR, q = past[k], s = nothing();
+  try {
+    const share = await keep(`share-${runId(end)}`, async () => {
+      const a = await measuredSnow(grid, end), { id: from, h } = fresh(end), t = decode(await rainMessage(from, h, 0, 'temperature'));
+      if (JSON.stringify(grid) !== JSON.stringify(t.grid)) throw new Error('temperature on another grid');
+      for (let i = 0; i < a.length; i++) if (a[i] === UNKNOWN) a[i] = t.values[i] <= COLD ? ALL : 0;
+      return bytes(a);
+    });
+    for (let i = 0; i < s.length; i++) if (q[i] !== MISSING) s[i] = Math.round(q[i] * share[i] / ALL);
+  } catch (e) { console.warn(`::warning::Measured snow, ${runId(end)}: ${e.message}`); }
+  return s;
+}
 // What had been forecast for the measured hours, a day ahead
 const was = new Array(PAST);
 let lost = 0;
@@ -134,7 +163,10 @@ async function spread(hours, main) {
 }
 
 await rm(new URL('data/', site), { recursive: true, force: true });
-async function cut(folder, hours) {
+/** Tiles of the rain of all hours, followed by its snow if there is any: snow(k) gives that of hour k. */
+async function cut(folder, rain, snow) {
+  const hours = [...rain];
+  if (snow) await pool(range(rain.length), 4, async (k) => { hours[rain.length + k] = await snow(k); });
   await mkdir(new URL(`data/${folder}/`, site), { recursive: true });
   let size = 0, big = 0;
   const all = range(Math.ceil(grid.ny / TILE)).flatMap((ty) => range(Math.ceil(grid.nx / TILE)).map((tx) => [tx, ty]));
@@ -147,12 +179,18 @@ async function cut(folder, hours) {
   });
   console.log(`${folder}: ${all.length} tiles, ${(size / 1e6).toFixed(1)} MB, biggest ${(big / 1e3).toFixed(0)} kB`);
 }
-await cut(run, forecast);
-const info = { id, run, start: new Date(runTime(run)).toISOString(), hours: HOURS, grid };
+const folder = `rain-${run}`;
+await cut(folder, forecast, (k) => snowOf(run, k + 1, forecast[k]));
+const info = { id, run, folder, snow: true, start: new Date(runTime(run)).toISOString(), hours: HOURS, grid };
 if (obsEnd && gaps < PAST) {
   const end = runId(obsEnd);
-  info.past = { folder: `past-${end}`, end: new Date(obsEnd).toISOString(), hours: PAST }; await cut(info.past.folder, past); past.length = 0;
-  if (lost < PAST) { info.was = { folder: `was-${end}`, hours: PAST }; await cut(info.was.folder, was); }
+  info.past = { folder: `fell-${end}`, end: new Date(obsEnd).toISOString(), hours: PAST, snow: true }; await cut(info.past.folder, past, pastSnow); past.length = 0;
+  if (lost < PAST) { info.was = { folder: `said-${end}`, hours: PAST, snow: true };
+    await cut(info.was.folder, was, async (k) => {
+      const { id: from, h } = dayAhead(obsEnd - (PAST - 1 - k) * HOUR);
+      try { return await snowOf(from, h, was[k]); } catch (e) { console.warn(`::warning::Day-ahead snow, ${from} hour ${h}: ${e.message}`); return nothing(); }
+    });
+  }
   // The ranges begin where the running totals on the page do: with the first measured hour, and after the last.
   const first = (obsEnd - runTime(run)) / HOUR + 1;
   const range1 = async (name, hours, main) => {

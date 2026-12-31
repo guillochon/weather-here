@@ -1,4 +1,4 @@
-// NOAA's open RRFS bucket: which runs there are, and where the rain is in a file.
+// NOAA's open RRFS bucket: which runs there are, and where the rain and snow are in a file.
 export const BUCKET = 'https://noaa-rrfs-ops-pds.s3.amazonaws.com';
 export const HOURS = 84; // the runs of 00, 06, 12 and 18 UTC; the others stop at 18 h
 const HOUR = 3600e3;
@@ -22,6 +22,12 @@ export function fileUrl(id, h, member = 0) {
 /** The day-ahead forecast of the hour that ends at `end`: from the long run that started 24 to 29 hours before that hour. */
 export function dayAhead(end) {
   const start = Math.floor((end - 25 * HOUR) / (6 * HOUR)) * 6 * HOUR;
+  return { id: runId(start), h: (end - start) / HOUR };
+}
+
+/** A fresh forecast of the hour that ends at `end`: 4 to 9 hours ahead, which is out by the time that hour is measured. */
+export function fresh(end) {
+  const start = Math.floor((end - 4 * HOUR) / (6 * HOUR)) * 6 * HOUR;
   return { id: runId(start), h: (end - start) / HOUR };
 }
 
@@ -56,20 +62,26 @@ export async function newestRun(now = Date.now(), after = '') {
   return null;
 }
 
-/** The byte range of the rain of hour h (h-1 to h) in an .idx file. */
-export function rainRange(idx, h) {
+// What is read: rain with melted snow; the snow of it, as water; the air temperature at the end of the hour.
+const FIELDS = {
+  rain: (h) => ['APCP', 'surface', `${h - 1}-${h} hour acc fcst`],
+  snow: (h) => ['TSNOWP', 'surface', `${h - 1}-${h} hour acc fcst`],
+  temperature: (h) => ['TMP', '2 m above ground', `${h} hour fcst`],
+};
+/** The byte range of a field of hour h (h-1 to h) in an .idx file. */
+export function rainRange(idx, h, field = 'rain') {
   const rows = idx.trim().split('\n').map((l) => l.split(':'));
-  const k = rows.findIndex((r) => r[3] === 'APCP' && r[4] === 'surface' && r[5] === `${h - 1}-${h} hour acc fcst`);
-  if (k < 0) throw new Error(`No hourly rain in the index for hour ${h}`);
+  const want = FIELDS[field](h).join(), k = rows.findIndex((r) => r.slice(3, 6).join() === want);
+  if (k < 0) throw new Error(`No hourly ${field} in the index for hour ${h}`);
   const start = +rows[k][1], next = rows.slice(k + 1).find((r) => +r[1] > start);
   return { start, end: next ? +next[1] - 1 : '' };
 }
 
-/** The GRIB2 message with the rain of hour h. */
-export async function rainMessage(id, h, member = 0) {
+/** The GRIB2 message with the rain of hour h, or another field. */
+export async function rainMessage(id, h, member = 0, field = 'rain') {
   const url = fileUrl(id, h, member), i = await get(url + '.idx');
   if (!i.ok) throw new Error(`Hour ${h} is not there`);
-  const { start, end } = rainRange(await i.text(), h);
+  const { start, end } = rainRange(await i.text(), h, field);
   const r = await get(url, { headers: { Range: `bytes=${start}-${end}` } });
   if (r.status !== 206) throw new Error(`Hour ${h}: no byte range (${r.status})`);
   return new Uint8Array(await r.arrayBuffer());

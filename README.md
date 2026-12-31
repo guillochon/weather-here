@@ -2,7 +2,7 @@
 
 **<https://guillochon.github.io/rain-here/>**
 
-A page that shows the rain at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges.
+A page that shows the rain and snow at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges.
 
 This is not an official forecast. It is one model's raw output. For forecasts and warnings, go to the [National Weather Service](https://www.weather.gov/).
 
@@ -10,13 +10,17 @@ This is not an official forecast. It is one model's raw output. For forecasts an
 
 NOAA publishes each RRFS run in an open bucket, `noaa-rrfs-ops-pds`. The runs of 00, 06, 12 and 18 UTC reach 84 hours and are whole about 2 h 45 min to 3 h 45 min after they start. The runs of 03, 09, 15 and 21 UTC stop at 18 hours, so this page does not use them.
 
-A GitHub Action ([publish.yml](.github/workflows/publish.yml)) looks twice an hour for a new whole run or a newly measured hour. It reads only the hourly rain from each forecast file (byte ranges taken from the `.idx`), decodes it, cuts the map into 792 tiles of 50 x 50 points, and deploys them with the page. Downloads are kept in the Action's cache, so each hour is normally read once or twice. The tiles are never committed, so the repository does not grow.
+A GitHub Action ([publish.yml](.github/workflows/publish.yml)) looks twice an hour for a new whole run or a newly measured hour. It reads only the hourly rain and snow from each forecast file (byte ranges taken from the `.idx`), decodes it, cuts the map into 792 tiles of 50 x 50 points, and deploys them with the page. Downloads are kept in the Action's cache, so each hour is normally read once or twice. The tiles are never committed, so the repository does not grow.
 
 The measured rain is MRMS `MultiSensor_QPE_01H`, from the open bucket `noaa-mrms-pds`: hourly amounts on a 0.01 degree grid. Pass 2, with more gauges, is out about an hour after the hour ends; until then the newest hour is from pass 1, out after 15 minutes. `scripts/mrms.mjs` reads the files and takes the mean of the 3 x 3 cells around each forecast point, about 3 km, so that both kinds of rain are on the same grid and go into the same kind of tiles. On the page, measured rain is used up to the newest measured hour and the forecast after it, and the running total carries on from one to the other. If the measured rain cannot be had, the forecast is shown alone.
 
 For the measured hours the page also shows what had been forecast: the day-ahead forecast. NOAA keeps the old runs in the same bucket. Each past hour is taken from the long run that started 24 to 29 hours before it, so that all are judged at nearly the same distance. Hour by hour, a storm that comes a little early or passes a little to the side looks like a large error; the totals are the fairer comparison.
 
 The shaded range on the running total is from the lowest to the highest of six forecasts: the main RRFS run and the five other versions of it (`rrfsens`, members 1 to 5) that NOAA runs with other starting conditions, edges and physics. They belong to its ensemble, REFS, which also counts older runs and the HRRR. They reach 60 hours. The Action adds up each version from the first hour of the running total and keeps only the lowest and highest total, rounded outwards to 1/4 mm. For the measured hours the versions of the day-ahead forecast are added up in the same way; as these come from about a dozen runs, chance differences partly cancel, so that range is likely narrower than one single run would give. After 60 hours the page carries the range on with the main forecast's rain, at the same width and drawn fainter; the real uncertainty keeps growing. Six forecasts are a rough guide: what happens can lie outside.
+
+Snow is stacked on the rain in the charts and laid over it in purple on the map. It is always counted as the water it melts to, so that it adds up with the rain; it is not a depth. For the forecasts it is the model's own hourly snow (`TSNOWP`), a part of the hourly total (`APCP`). The model works the two out a little differently, so that at a few points the snow is more than the total; there it is cut to the total. Sleet and freezing rain stay with the rain.
+
+NOAA publishes no hourly measured snow, so the measured rain is split by the page's own estimate. MRMS `PrecipFlag` says every two minutes what kind of rain the radars see; `scripts/mrms.mjs` takes four moments of each hour, and the share of snow among the cells around the forecast point. Where the radars see nothing although some fell, often behind mountains, it counts as snow if the air at 2 m was at 0.5 °C or less in a forecast 4 to 9 hours old. Tested at four hours of Dec 29 to 31 2026 where the radars do see, that rule agreed with them at 94% of the points in the west and in the east; the model's own share of snow did so at 91% and 86%.
 
 Why tiles, measured on the run of 12 UTC, Dec 31 2026:
 
@@ -49,8 +53,9 @@ An address or coordinates that are entered, or a place the map is dragged to, go
 - `scripts/compare_past.py` checks the tiles of measured rain against eccodes at nine places, every sixth hour: they agree to within rounding (1/128 mm).
 - `scripts/compare_was.py` checks the day-ahead forecasts against eccodes in the same way, including that each is for the right hour.
 - `scripts/compare_range.py` checks the ranges against eccodes at seven places, for every hour.
+- `scripts/compare_snow.py` checks the snow against eccodes at every point of the map, for some hours of each kind. That shows it is worked out as described, not that the split of the measured rain is right.
 - MRMS is an estimate. It is less sure where mountains block the radars, and the far corners of the map are out of reach (gray).
-- The amounts include melted snow.
+- The amounts include melted snow, and the range of six forecasts is of rain and snow together.
 
 ## Use it locally
 
@@ -61,6 +66,7 @@ python -m http.server -d site 8000
 python scripts/compare.py           # needs: pip install eccodes numpy
 python scripts/compare_past.py
 python scripts/compare_was.py
+python scripts/compare_snow.py
 python scripts/compare_range.py        # uses what npm run tiles left in cache/
 ```
 

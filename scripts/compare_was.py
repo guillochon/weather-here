@@ -25,7 +25,7 @@ with ThreadPoolExecutor(3) as pool: got = list(pool.map(one, hours))
 la, lo = got[0][3]; lo = (lo + 180) % 360 - 180; worst = 0
 for name, (a, o) in PLACES.items():
     i = int(np.argmin((la - a) ** 2 + ((lo - o) * np.cos(np.radians(a))) ** 2)); j, x = divmod(i, nx); tx, ty = x // 50, j // 50; w, h = min(50, nx - tx * 50), min(50, ny - ty * 50)
-    v = np.frombuffer(gzip.decompress(open(os.path.join(site, was['folder'], f'{tx}-{ty}.bin'), 'rb').read()), '<u2').reshape(was['hours'], h, w)[:, j - ty * 50, x - tx * 50] / 64
+    v = np.frombuffer(gzip.decompress(open(os.path.join(site, was['folder'], f'{tx}-{ty}.bin'), 'rb').read()), '<u2').reshape(2, was['hours'], h, w)[0, :, j - ty * 50, x - tx * 50] / 64
     d = max(abs(v[k] - val[i]) for k, _, val, _ in got); worst = max(worst, d)
     print(f'{name:18s} 72 h total {v.sum():7.2f} mm; checked {len(got)} h, wettest {max(val[i] for _, _, val, _ in got):5.2f}, largest difference {d:.4f}')
 print('leads used:', sorted({h for _, h, _, _ in got}), 'worst', worst); sys.exit(int(worst > 0))

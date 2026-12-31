@@ -33,7 +33,7 @@ for h, p in enumerate(files, 1):
 bad = 0
 for k in PLACES:
     j, i = divmod(at[k], nx); tx, ty = i // 50, j // 50; w, t = min(50, nx - tx * 50), min(50, ny - ty * 50)
-    a = np.frombuffer(gzip.decompress(open(os.path.join(site, run, f'{tx}-{ty}.bin'), 'rb').read()), '<u2').reshape(n, t, w)[:, j - ty * 50, i - tx * 50] / 64
+    a = np.frombuffer(gzip.decompress(open(os.path.join(site, info['folder'], f'{tx}-{ty}.bin'), 'rb').read()), '<u2').reshape(2, n, t, w)[0, :, j - ty * 50, i - tx * 50] / 64
     d = np.abs(a - np.array(ref[k])).max(); bad += d > 0
     print(f'{k:17s} total {a.sum():7.2f} mm  largest hour {a.max():6.2f}  largest difference {d:.4f}')
 json.dump({k: list(map(float, v)) for k, v in ref.items()}, open(os.path.join(tmp, 'eccodes.json'), 'w'))

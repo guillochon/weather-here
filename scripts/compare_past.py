@@ -28,7 +28,7 @@ hours = list(range(5, past['hours'], 6)); tiles, worst = {}, 0
 with ThreadPoolExecutor(3) as pool: ref = dict(pool.map(one, hours))
 for name, i in at.items():
     j, x = divmod(i, g0['nx']); tx, ty = x // 50, j // 50; w, h = min(50, g0['nx'] - tx * 50), min(50, g0['ny'] - ty * 50)
-    a = np.frombuffer(gzip.decompress(open(os.path.join(site, past['folder'], f'{tx}-{ty}.bin'), 'rb').read()), '<u2').reshape(past['hours'], h, w)[:, j - ty * 50, x - tx * 50]
+    a = np.frombuffer(gzip.decompress(open(os.path.join(site, past['folder'], f'{tx}-{ty}.bin'), 'rb').read()), '<u2').reshape(2, past['hours'], h, w)[0, :, j - ty * 50, x - tx * 50]
     got = [None if a[k] == 65535 else a[k] / 64 for k in hours]; want = [ref[k][name] for k in hours]
     assert [q is None for q in got] == [q is None for q in want], name
     d = max([abs(p - q) for p, q in zip(got, want) if p is not None] or [0]); worst = max(worst, d); ok = a[a < 65535]

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { running, scale } from '../site/chart.js';
-import { dayAhead, rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
+import { dayAhead, fresh, rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
 
 test('the hourly rain is found, not the running total', () => {
   const idx = ['96:100:d=2026123112:TMP:surface:24 hour fcst:', '97:200:d=2026123112:APCP:surface:23-24 hour acc fcst:',
@@ -33,6 +33,19 @@ test('the day-ahead forecast is from a long run that started at least a day befo
   assert.deepEqual(dayAhead(t(31, 7)), { id: '2026123006', h: 25 });
   for (let k = 0; k < 24; k++) { const { id, h } = dayAhead(t(30, k)); assert.equal(runTime(id) + h * 3600e3, t(30, k)); seen.add(h); }
   assert.deepEqual([...seen].sort(), [25, 26, 27, 28, 29, 30]);
+});
+
+test('snow and temperature are found by name, surface and hour', () => {
+  const idx = ['1:0:d=x:TSNOWP:surface:0-24 hour acc fcst:', '2:50:d=x:TMP:surface:24 hour fcst:', '3:70:d=x:TMP:2 m above ground:24 hour fcst:', '4:90:d=x:TSNOWP:surface:23-24 hour acc fcst:', '5:120:d=x:APCP:surface:23-24 hour acc fcst:'].join('\n');
+  assert.deepEqual(rainRange(idx, 24, 'snow'), { start: 90, end: 119 });
+  assert.deepEqual(rainRange(idx, 24, 'temperature'), { start: 70, end: 89 });
+  assert.throws(() => rainRange(idx, 23, 'snow'), /No hourly snow/);
+});
+
+test('the fresh forecast of an hour is 4 to 9 hours old', () => {
+  const at = (h) => Date.UTC(2026, 11, 31, h);
+  assert.deepEqual(fresh(at(16)), { id: '2026123112', h: 4 });
+  assert.deepEqual(fresh(at(15)), { id: '2026123106', h: 9 });
 });
 
 test('the scale grows at once, shrinks late while moving, and never at rest', () => {

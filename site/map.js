@@ -1,4 +1,4 @@
-// The rain around a place, north up, over coasts, borders, roads and towns.
+// The rain and snow around a place, north up, over coasts, borders, roads and towns.
 // The rain comes from the same numbers as the charts; the rest from base/ (scripts/build-basemap.mjs).
 import { TILE } from './lib/tiles.js';
 
@@ -11,6 +11,11 @@ const SCALES = { // lower ends of the classes, in the unit on show
 // One blue, near zero closest to the background.
 const LIGHT = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
 const DARK = ['#0e3d7e', '#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd'];
+// Snow is a purple laid over the blue, denser the more there is.
+const SNOW = { light: '#5a1fae', dark: '#b266ff' }, COVER = [0.28, 0.42, 0.55, 0.67, 0.78, 0.88, 0.96];
+const rgb = (c) => { const h = c.length === 4 ? [...c.slice(1)].map((x) => x + x).join('') : c.slice(1); return [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16)); };
+/** The color `over` laid on `under`, as one solid color: see-through squares would show seams. */
+export function laid(under, over, cover) { const a = rgb(under), b = rgb(over); return `rgb(${a.map((x, k) => Math.round(x + (b[k] - x) * cover)).join(' ')})`; }
 const LINES = ['county', 'state', 'minor', 'main', 'coast', 'country'];
 
 const VERSION = new URL(import.meta.url).search; // ?v=... on the published page, see scripts/stamp.mjs
@@ -113,7 +118,7 @@ function marks(c, d, g, { surface, ink, ink2 }) {
 }
 
 // Returns whether some of the values are missing.
-// d: {view (mapView), half, moving, values (mm in box, -1 where missing), box, base (tiles), grid, unit, one}
+// d: {view (mapView), half, moving, values (mm in box, -1 where missing), snow (the part of it that is snow, or null), box, base (tiles), grid, unit, one}
 export function drawMap(canvas, legend, d) {
   const css = getComputedStyle(canvas), color = (n) => css.getPropertyValue(n).trim();
   const dark = matchMedia('(prefers-color-scheme: dark)').matches, ramp = dark ? DARK : LIGHT;
@@ -126,14 +131,16 @@ export function drawMap(canvas, legend, d) {
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = colors.surface; c.fillRect(0, 0, px, px);
 
   const bins = SCALES[d.unit][d.one ? 'one' : 'total'], per = d.unit === 'in' ? 1 / 25.4 : 1;
+  const classOf = (v) => { let k = -1; while (k < bins.length - 1 && v >= bins[k + 1]) k++; return k; };
+  const purple = dark ? SNOW.dark : SNOW.light, table = [colors.surface, ...ramp].map((under) => [under, ...COVER.map((q) => laid(under, purple, q))]); // [rain class + 1][snow class + 1]
   let gaps = false; const blank = color('--grid');
-  g.turn(c);
+  g.turn(c); const r0 = 0.5 + 0.5 / g.s; // half a square, and half a pixel over to hide the seams
   const i0 = Math.max(0, see.i0 - box.i0), i1 = Math.min(box.w, see.i0 + see.w - box.i0), j0 = Math.max(0, see.j0 - box.j0), j1 = Math.min(box.h, see.j0 + see.h - box.j0);
   for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
-    const v = d.values[j * box.w + i] * per; if (v < 0) { gaps = true; c.fillStyle = blank; c.fillRect(box.i0 + i - 0.53, box.j0 + j - 0.53, 1.06, 1.06); continue; }
-    let k = -1; while (k < bins.length - 1 && v >= bins[k + 1]) k++;
-    if (k < 0) continue;
-    c.fillStyle = ramp[k]; c.fillRect(box.i0 + i - 0.53, box.j0 + j - 0.53, 1.06, 1.06); // a little over, to hide seams
+    const v = d.values[j * box.w + i] * per; if (v < 0) { gaps = true; c.fillStyle = blank; c.fillRect(box.i0 + i - r0, box.j0 + j - r0, 2 * r0, 2 * r0); continue; }
+    const white = d.snow ? Math.max(0, d.snow[j * box.w + i]) * per : 0, r = classOf(v - white) + 1, w = classOf(white) + 1;
+    if (!r && !w) continue;
+    c.fillStyle = table[r][w]; c.fillRect(box.i0 + i - r0, box.j0 + j - r0, 2 * r0, 2 * r0);
   }
   // From the wide canvas to the map: moved, turned (north turns a little from place to place) and scaled
   const fit = () => {
@@ -151,9 +158,13 @@ export function drawMap(canvas, legend, d) {
   marks(c, d, g, colors);
 
   const lk = `${d.unit}${d.one}${dark}`; if (legend.dataset.key === lk) return gaps; legend.dataset.key = lk;
-  legend.replaceChildren(...bins.map((b, k) => {
-    const li = document.createElement('li'), i = document.createElement('i'); i.style.background = ramp[k];
-    li.append(i, k === bins.length - 1 ? `${b}+` : k === 0 ? `${b} ${d.unit}` : String(b)); return li;
+  legend.replaceChildren(...[['Rain', ramp], ['Snow, as water', table[0].slice(1)]].flatMap(([name, shades]) => {
+    const p = document.createElement('p'), ul = document.createElement('ul'); p.textContent = name;
+    ul.append(...bins.map((b, k) => {
+      const li = document.createElement('li'), i = document.createElement('i'); i.style.background = shades[k];
+      li.append(i, k === bins.length - 1 ? `${b}+` : k === 0 ? `${b} ${d.unit}` : String(b)); return li;
+    }));
+    return [p, ul];
   }));
   return gaps;
 }
