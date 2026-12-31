@@ -73,7 +73,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: next-update
+    environment:
+      name: next-update
+      deployment: false
     permissions:
       actions: write
     steps:
