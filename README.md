@@ -10,7 +10,7 @@ This is not an official forecast. It is one model's raw output. For forecasts an
 
 NOAA publishes each RRFS run in an open bucket, `noaa-rrfs-ops-pds`. The runs of 00, 06, 12 and 18 UTC reach 84 hours and are whole about 2 h 45 min to 3 h 45 min after they start. The runs of 03, 09, 15 and 21 UTC stop at 18 hours, so this page does not use them.
 
-A GitHub Action ([publish.yml](.github/workflows/publish.yml)) looks twice an hour for a new whole run or a newly measured hour. It reads only the hourly rain and snow from each forecast file (byte ranges taken from the `.idx`), decodes it, cuts the map into 792 tiles of 50 x 50 points, and deploys them with the page. Downloads are kept in the Action's cache, so each hour is normally read once or twice. The tiles are never committed, so the repository does not grow.
+A GitHub Action ([publish.yml](.github/workflows/publish.yml)) looks about twice an hour for a new whole run or a newly measured hour. GitHub starts scheduled workflows late and skips many, so each run starts the next one after a wait of 30 minutes (the wait timer of the environment `next-update`, which keeps no machine busy); the schedule is only there to start that chain again if it breaks. It reads only the hourly rain and snow from each forecast file (byte ranges taken from the `.idx`), decodes it, cuts the map into 792 tiles of 50 x 50 points, and deploys them with the page. Downloads are kept in the Action's cache, so each hour is normally read once or twice. The tiles are never committed, so the repository does not grow.
 
 The measured rain is MRMS `MultiSensor_QPE_01H`, from the open bucket `noaa-mrms-pds`: hourly amounts on a 0.01 degree grid. Pass 2, with more gauges, is out about an hour after the hour ends; until then the newest hour is from pass 1, out after 15 minutes. `scripts/mrms.mjs` reads the files and takes the mean of the 3 x 3 cells around each forecast point, about 3 km, so that both kinds of rain are on the same grid and go into the same kind of tiles. On the page, measured rain is used up to the newest measured hour and the forecast after it, and the running total carries on from one to the other. If the measured rain cannot be had, the forecast is shown alone.
 
@@ -72,7 +72,7 @@ python scripts/compare_range.py        # uses what npm run tiles left in cache/
 
 There is nothing to install for the page or the tiles (Node 20 or later).
 
-GitHub turns off scheduled workflows in a public repository after 60 days without a commit. If that happens, turn it on again under Actions; until then the page offers the direct reader.
+GitHub turns off a workflow with a schedule in a public repository after 60 days without a commit, and that stops the chain too. If that happens, turn it on again under Actions; until then the page offers the direct reader.
 
 ## License
 

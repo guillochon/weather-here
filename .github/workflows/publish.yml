@@ -7,7 +7,8 @@ on:
   schedule:
     # Measured rain for each hour is out 15 minutes after it. Whole forecasts (00, 06, 12, 18 UTC)
     # are out about 2 h 45 min to 3 h 45 min after they start. GitHub often starts scheduled jobs
-    # late or skips some, hence two tries an hour; one that finds nothing new stops in seconds.
+    # very late or skips them, so each run also starts the next one (see the job "next"); the schedule only
+    # starts that chain again should it break. A run that finds nothing new stops in seconds.
     - cron: '20,50 * * * *'
 
 permissions:
@@ -15,13 +16,12 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   publish:
     runs-on: ubuntu-latest
+    concurrency: # not for the whole workflow: the wait of "next" must not hold up a push
+      group: pages
+      cancel-in-progress: false
     timeout-minutes: 15
     environment:
       name: github-pages
@@ -34,7 +34,7 @@ jobs:
       - run: npm test
       - name: Which run is published already
         id: live
-        if: github.event_name == 'schedule'
+        if: github.event_name != 'push'
         run: |
           id=$(curl -sf --retry 3 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/latest.json?t=$(date +%s)" | jq -r .id || true)
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -64,3 +64,23 @@ jobs:
       - uses: actions/deploy-pages@v4
         id: deploy
         if: steps.tiles.outputs.built == 'true'
+
+  # The environment "next-update" has a wait timer of 30 minutes, during which no machine is in use.
+  # Only the newest run goes on, so that pushes and the schedule do not add more chains.
+  # To stop it all: disable this workflow under Actions.
+  next:
+    needs: publish
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: next-update
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next run
+        run: |
+          newest=$(gh run list -R "$GITHUB_REPOSITORY" --workflow publish.yml --limit 1 --json databaseId -q '.[0].databaseId')
+          if [ "$newest" != "$GITHUB_RUN_ID" ]; then echo "Run $newest is newer and will go on"; exit 0; fi
+          gh workflow run publish.yml -R "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
