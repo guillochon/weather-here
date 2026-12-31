@@ -7,7 +7,7 @@ import { mkdir, writeFile, readFile, readdir, rm, appendFile } from 'node:fs/pro
 import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { decode } from '../site/lib/grib2.js';
-import { newestRun, rainMessage, runTime, runId, HOURS, pool } from '../site/lib/noaa.js';
+import { newestRun, rainMessage, runTime, runId, dayAhead, HOURS, pool } from '../site/lib/noaa.js';
 import { TILE, STEP, tilePath } from '../site/lib/tiles.js';
 import { measured, mrmsUrl, MISSING } from './mrms.mjs';
 
@@ -56,14 +56,17 @@ await pool(range(HOURS).map((k) => k + 1), 6, async (h) => {
   const d = decode(new Uint8Array(await keep(`rrfs-${run}-${h}`, async () => Buffer.from(await rainMessage(run, h)))));
   if (grid && JSON.stringify(grid) !== JSON.stringify(d.grid)) throw new Error(`Hour ${h} has another grid`);
   grid = d.grid;
-  const q = new Uint16Array(d.values.length);
+  forecast[h - 1] = steps(d.values, `Hour ${h}`);
+});
+function steps(values, what) {
+  const q = new Uint16Array(values.length);
   for (let i = 0; i < q.length; i++) {
-    const x = Math.round(d.values[i] / STEP);
-    if (!(x >= 0 && x < MISSING)) throw new Error(`Hour ${h}: impossible rain, ${d.values[i]} mm`);
+    const x = Math.round(values[i] / STEP);
+    if (!(x >= 0 && x < MISSING)) throw new Error(`${what}: impossible rain, ${values[i]} mm`);
     q[i] = x;
   }
-  forecast[h - 1] = q;
-});
+  return q;
+}
 
 // The measurements. An hour from pass 1 is read again until pass 2 is out.
 const past = new Array(PAST);
@@ -76,6 +79,17 @@ if (obsEnd) await pool(range(PAST), 4, async (k) => {
       || await keep(`${name}-1`, async () => { const m = await measured(grid, end, [1]); return m && bytes(m.data); });
   } catch (e) { console.warn(`::warning::Measured rain, ${name}: ${e.message}`); }
   if (b) past[k] = numbers(b); else { gaps++; past[k] = new Uint16Array(grid.nx * grid.ny).fill(MISSING); }
+});
+// What had been forecast for the measured hours, a day ahead
+const was = new Array(PAST);
+let lost = 0;
+if (obsEnd) await pool(range(PAST), 6, async (k) => {
+  const { id: from, h } = dayAhead(obsEnd - (PAST - 1 - k) * HOUR);
+  try {
+    const d = decode(new Uint8Array(await keep(`rrfs-${from}-${h}`, async () => Buffer.from(await rainMessage(from, h)))));
+    if (JSON.stringify(grid) !== JSON.stringify(d.grid)) throw new Error('another grid');
+    was[k] = steps(d.values, 'Day-ahead');
+  } catch (e) { console.warn(`::warning::Day-ahead forecast, ${from} hour ${h}: ${e.message}`); lost++; was[k] = new Uint16Array(grid.nx * grid.ny).fill(MISSING); }
 });
 for (const f of await readdir(cache)) if (!used.has(f)) await rm(new URL(f, cache));
 
@@ -96,6 +110,7 @@ async function cut(folder, hours) {
 await cut(run, forecast);
 const info = { id, run, start: new Date(runTime(run)).toISOString(), hours: HOURS, grid };
 if (obsEnd && gaps < PAST) { info.past = { folder: `past-${runId(obsEnd)}`, end: new Date(obsEnd).toISOString(), hours: PAST }; await cut(info.past.folder, past); }
+if (info.past && lost < PAST) { info.was = { folder: `was-${runId(obsEnd)}`, hours: PAST }; await cut(info.was.folder, was); }
 await writeFile(new URL('data/latest.json', site), JSON.stringify(info));
 await say(true);
-console.log(`${id}: ${read} new downloads, ${gaps} measured hours missing`);
+console.log(`${id}: ${read} new downloads, ${gaps} measured and ${lost} day-ahead hours missing`);

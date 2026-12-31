@@ -14,6 +14,8 @@ A GitHub Action ([publish.yml](.github/workflows/publish.yml)) looks twice an ho
 
 The measured rain is MRMS `MultiSensor_QPE_01H`, from the open bucket `noaa-mrms-pds`: hourly amounts on a 0.01 degree grid. Pass 2, with more gauges, is out about an hour after the hour ends; until then the newest hour is from pass 1, out after 15 minutes. `scripts/mrms.mjs` reads the files and takes the mean of the 3 x 3 cells around each forecast point, about 3 km, so that both kinds of rain are on the same grid and go into the same kind of tiles. On the page, measured rain is used up to the newest measured hour and the forecast after it, and the running total carries on from one to the other. If the measured rain cannot be had, the forecast is shown alone.
 
+For the measured hours the page also shows what had been forecast: the day-ahead forecast. NOAA keeps the old runs in the same bucket. Each past hour is taken from the long run that started 24 to 29 hours before it, so that all are judged at nearly the same distance. Hour by hour, a storm that comes a little early or passes a little to the side looks like a large error; the totals are the fairer comparison.
+
 Why tiles, measured on the run of 12 UTC, Dec 31 2026:
 
 | | Download for one place |
@@ -43,6 +45,7 @@ An address or coordinates that are entered, or a place the map is dragged to, go
 - `scripts/compare.py` checks finished tiles against eccodes at eight places, three of them in the mountains.
 - The running total adds the hourly amounts. Compared with the model's own 84-hour total it differs by 0.06 mm at the median point and 0.9 mm at most, from rounding.
 - `scripts/compare_past.py` checks the tiles of measured rain against eccodes at nine places, every sixth hour: they agree to within rounding (1/128 mm).
+- `scripts/compare_was.py` checks the day-ahead forecasts against eccodes in the same way, including that each is for the right hour.
 - MRMS is an estimate. It is less sure where mountains block the radars, and the far corners of the map are out of reach (gray).
 - The amounts include melted snow.
 
@@ -50,10 +53,11 @@ An address or coordinates that are entered, or a place the map is dragged to, go
 
 ```
 npm test
-npm run tiles                       # downloads about 60 MB the first time, writes site/data/
+npm run tiles                       # downloads about 75 MB the first time, writes site/data/
 python -m http.server -d site 8000
 python scripts/compare.py           # needs: pip install eccodes numpy
 python scripts/compare_past.py
+python scripts/compare_was.py
 ```
 
 There is nothing to install for the page or the tiles (Node 20 or later).

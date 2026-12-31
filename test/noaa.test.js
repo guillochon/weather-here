@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { running } from '../site/chart.js';
-import { rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
+import { dayAhead, rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
 
 test('the hourly rain is found, not the running total', () => {
   const idx = ['96:100:d=2026123112:TMP:surface:24 hour fcst:', '97:200:d=2026123112:APCP:surface:23-24 hour acc fcst:',
@@ -24,6 +24,15 @@ test('a run still being published is passed over', async (t) => {
   assert.equal(await newestRun(now), '2026123112');
   assert.equal(await newestRun(now, '2026123112'), null);
   assert.equal(await newestRun(now, '2026123106'), '2026123112');
+});
+
+test('the day-ahead forecast is from a long run that started at least a day before the hour', () => {
+  const t = (d, h) => Date.UTC(2026, 11, d, h), seen = new Set();
+  assert.deepEqual(dayAhead(t(31, 1)), { id: '2026123000', h: 25 });
+  assert.deepEqual(dayAhead(t(31, 6)), { id: '2026123000', h: 30 });
+  assert.deepEqual(dayAhead(t(31, 7)), { id: '2026123006', h: 25 });
+  for (let k = 0; k < 24; k++) { const { id, h } = dayAhead(t(30, k)); assert.equal(runTime(id) + h * 3600e3, t(30, k)); seen.add(h); }
+  assert.deepEqual([...seen].sort(), [25, 26, 27, 28, 29, 30]);
 });
 
 test('totals: the forecast carries on from the measured hours', () => {

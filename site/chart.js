@@ -26,15 +26,15 @@ export function running(rain, split = 0) {
   });
 }
 
-// d: {least ({tall, sum}: the scales reach at least these, and they grow along), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+// d: {least ({tall, sum}: the scales reach at least these, and they grow along), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
   const small = W < 480, T1 = 42, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, H = T2 + H2 + 28;
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
-  const u = d.unit, split = d.split || 0, total = running(d.rain, split);
+  const u = d.unit, split = d.split || 0, total = running(d.rain, split), was = d.was, wasTotal = was && running(was, split);
   const least = d.least || {};
-  const tall = least.tall = Math.max(least.tall || 0, ...d.rain.map((r) => r ?? 0)), sum = least.sum = Math.max(least.sum || 0, ...total.filter((t) => t !== null));
+  const tall = least.tall = Math.max(least.tall || 0, ...d.rain.map((r) => r ?? 0), ...(was || []).map((r) => r ?? 0)), sum = least.sum = Math.max(least.sum || 0, ...total.filter((t) => t !== null), ...(wasTotal || []));
   svg.replaceChildren(); tip.hidden = true;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
   const add = (...a) => svg.appendChild(el(...a));
@@ -74,6 +74,20 @@ export function draw(svg, tip, d) {
     bars[k] = add('path', { class: k < split ? 'bar past' : 'bar', d: `M${bx},${b}V${b - h + c}q0,${-c} ${c},${-c}h${bw - 2 * c}q${c},0 ${c},${c}V${b}z` });
   });
 
+  // What had been forecast: an outline of its bars, and a broken line
+  let said = null;
+  if (was) {
+    let p = '', q = '', on = false;
+    was.forEach((r, k) => {
+      const x0 = L + k * slot, x1 = x0 + slot;
+      if (r === null) { on = false; return; }
+      const y = y1(r * u.per).toFixed(1); p += `${on ? 'V' : `M${x0.toFixed(1)},`}${y}H${x1.toFixed(1)}`; on = true;
+    });
+    wasTotal.forEach((t, k) => { if (t === null) return; if (!q) q = `M${L + k * slot},${y2(0)}`; q += `L${(L + (k + 1) * slot).toFixed(1)},${y2(t * u.per).toFixed(1)}`; said = t; });
+    add('path', { class: 'was', d: p }); add('path', { class: 'was broken', d: q });
+  }
+
+  const labels = [];
   for (const [a, b, c, word] of [[0, split, ' past', ' fell'], [split, n, '', split ? ' total' : '']]) {
     const x0 = L + a * slot, pts = [[x0, y2(a ? (total[a - 1] ?? 0) * u.per : 0)]]; let last = null;
     for (let k = a; k < b && total[k] !== null; k++) { pts.push([L + (k + 1) * slot, y2(total[k] * u.per)]); last = total[k]; }
@@ -82,8 +96,13 @@ export function draw(svg, tip, d) {
     add('path', { class: `area${c}`, d: `M${p}L${e[0]},${y2(0)}L${x0},${y2(0)}z` });
     add('path', { class: `line${c}`, d: `M${p}` });
     add('circle', { class: `dot${c}`, cx: e[0], cy: e[1], r: 5 });
-    if (last > 0) add('text', { class: 'value', x: e[0] - 2, y: e[1] - 10, 'text-anchor': 'end' }, u.fmt(last) + word);
+    if (last > 0) labels.push({ x: e[0] - 2, y: e[1] - 10, text: u.fmt(last) + word });
+    if (c && said) labels.push({ x: e[0] - 2, y: y2(said * u.per) - 10, text: `${u.fmt(said)} forecast` });
   }
+  // The two at the end of the measured hours: when they are close, both go above the higher line, clear of it
+  const pair = labels.filter((l) => split && l.x < L + split * slot).sort((a, b) => b.y - a.y);
+  if (pair.length === 2 && pair[0].y - pair[1].y < 32) { pair[0].y = pair[1].y; pair[1].y -= 14; }
+  for (const l of labels) add('text', { class: 'value', x: l.x, y: l.y, 'text-anchor': 'end' }, l.text);
 
   if (d.now > d.start && d.now < end) {
     const nx = x(d.now), anchor = nx > W - 60 ? 'end' : nx < L + 20 ? 'start' : 'middle';
@@ -118,6 +137,7 @@ export function draw(svg, tip, d) {
     const line = (value, label) => { const p = document.createElement('div'), b = document.createElement('b'); b.textContent = value; p.append(b, ` ${label}`); return p; };
     const head = document.createElement('div'); head.textContent = hourName(d.start, k);
     tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : 'total by then'));
+    if (was && k < split && was[k] !== null) tip.append(line(u.fmt(was[k]), 'day-ahead forecast'), line(u.fmt(wasTotal[k]), 'forecast so far'));
     tip.hidden = false;
     const tw = tip.offsetWidth, left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
     tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;

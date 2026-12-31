@@ -15,6 +15,12 @@ export function fileUrl(id, h) {
   return `${BUCKET}/rrfs.${id.slice(0, 8)}/${hh}/rrfs.t${hh}z.2dfld.3km.f${String(h).padStart(3, '0')}.conus.grib2`;
 }
 
+/** The day-ahead forecast of the hour that ends at `end`: from the long run that started 24 to 29 hours before that hour. */
+export function dayAhead(end) {
+  const start = Math.floor((end - 25 * HOUR) / (6 * HOUR)) * 6 * HOUR;
+  return { id: runId(start), h: (end - start) / HOUR };
+}
+
 /** The starts of the long runs that could be out, newest first. */
 export function candidates(now, count = 6) {
   const last = Math.floor(now / (6 * HOUR)) * 6 * HOUR;

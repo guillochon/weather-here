@@ -13,7 +13,7 @@ const UNITS = {
   in: { name: 'inches', per: 1 / 25.4, fmt: (x) => `${(x / 25.4).toFixed(2)} in` },
 };
 let unit = /^en-US\b/i.test(navigator.language) ? 'in' : 'mm';
-// What is on show: {place, point, grid, run: {start, rain, maps}, past: {end, rain, maps} or null, box (of the maps), base}
+// What is on show: {place, point, grid, run: {start, rain, maps}, past: {end, rain, maps, was, wasMaps} or null, box (of the maps), base}
 // and, put together by join(): {start, split, from, rain, maps, total}
 let shown = null;
 let token = 0;         // the newest request; answers to older ones are dropped
@@ -84,8 +84,15 @@ async function fetchPlace(place, again) {
 // The page still works without the measured rain.
 async function fetchPast(point, again) {
   if (!info?.past) return null;
-  try { return { end: Date.parse(info.past.end), rain: await rainAt(info.grid, info.past, point) }; }
+  const was = info.was ? rainAt(info.grid, info.was, point).catch(() => null) : null; // what had been forecast; can be missing
+  try { return { end: Date.parse(info.past.end), rain: await rainAt(info.grid, info.past, point), was: await was }; }
   catch (e) { if (e.status === 404 && !again) throw e; return null; }
+}
+
+async function pastMaps(past, box) {
+  if (!past) return {};
+  const [maps, wasMaps] = await Promise.all([rainIn(info.grid, info.past, box), past.was ? rainIn(info.grid, info.was, box) : null]);
+  return { maps, wasMaps };
 }
 
 /** Measured rain up to the newest measured hour, and the forecast after it, as one row of hours. */
@@ -94,6 +101,8 @@ function join() {
   const shift = Math.round((run.start - start) / HOUR), n = Math.max(split, shift + run.rain.length);
   const row = (a, b) => Array.from({ length: n }, (_, k) => (k < split ? a?.[k] : b?.[k - shift]) ?? null);
   Object.assign(shown, { start, split, rain: row(past?.rain, run.rain), maps: row(past?.maps, run.maps) });
+  shown.was = past?.was || null; // of the first `split` hours, as are the maps
+  shown.wasTotal = shown.was && running(shown.was, split); shown.wasMaps = shown.was && past.wasMaps;
   if (!moving) shown.sum = null;
   shown.from = split || Math.max(0, Math.min(n, Math.floor((Date.now() - start) / HOUR))); // where "still to come" begins
   shown.total = running(shown.rain, split);
@@ -102,10 +111,10 @@ function join() {
 // The map needs the tiles around the place too; the charts do not wait for them.
 async function fillMap(id) {
   const s = shown, { box } = mapView(s.grid, s.place.lat, s.place.lon, HALF);
-  const [run, past] = await Promise.allSettled([rainIn(info.grid, runSet(), box), s.past ? rainIn(info.grid, info.past, box) : null]);
+  const [run, past] = await Promise.allSettled([rainIn(info.grid, runSet(), box), pastMaps(s.past, box)]);
   if (id !== token || s.box) return; // widen() may have been faster
   if (run.value) { s.run.maps = run.value; s.box = box; } else s.mapFailed = true;
-  if (past.value) s.past.maps = past.value;
+  if (s.past && past.value) Object.assign(s.past, past.value);
   s.sum = null; refresh();
 }
 async function fillBase(id) {
@@ -123,9 +132,9 @@ async function widen() {
   s.widening = true;
   const box = around(s, WIDE);
   try {
-    const [run, past, base] = await Promise.all([rainIn(info.grid, runSet(), box), s.past ? rainIn(info.grid, info.past, box) : null, loadBase(s.grid, box).catch(() => null)]);
+    const [run, past, base] = await Promise.all([rainIn(info.grid, runSet(), box), pastMaps(s.past, box), loadBase(s.grid, box).catch(() => null)]);
     if (s !== shown) return;
-    s.run.maps = run; if (s.past) s.past.maps = past; if (base) s.base = base;
+    s.run.maps = run; if (s.past) Object.assign(s.past, past); if (base) s.base = base;
     s.box = box; s.sum = null; s.mapFailed = false; s.widening = false;
     refresh(); widen(); // it may have moved on meanwhile
   } catch (e) {
@@ -142,7 +151,7 @@ function take() {
   const i = point.i - box.i0, j = point.j - box.j0;
   if (i < 0 || j < 0 || i >= box.w || j >= box.h) return false;
   const at = (maps) => maps.map((m) => { const x = m ? m[j * box.w + i] : -1; return x < 0 ? null : x; });
-  run.rain = at(run.maps); if (past) past.rain = at(past.maps);
+  run.rain = at(run.maps); if (past) { past.rain = at(past.maps); if (past.wasMaps) past.was = at(past.wasMaps); }
   return true;
 }
 /** After the place or the maps changed. */
@@ -164,12 +173,12 @@ function moveBy(dx, dy) {
 }
 
 /** The rain on the map from hour a to hour b, -1 where nothing is known. */
-function field(a, b) {
-  const { maps } = shown, size = maps.find(Boolean).length;
+function field(a, b, maps) {
+  const size = maps.find(Boolean).length;
   if (a === b) return maps[a] || new Float32Array(size).fill(-1);
   // While playing, the last sum plus one hour is enough.
   let c = shown.sum;
-  if (!c || c.a !== a || c.k > b) c = shown.sum = { a, k: a - 1, v: new Float32Array(size).fill(-1) };
+  if (!c || c.a !== a || c.k > b || c.old !== (maps === shown.wasMaps)) c = shown.sum = { a, old: maps === shown.wasMaps, k: a - 1, v: new Float32Array(size).fill(-1) };
   while (c.k < b) { const m = maps[++c.k]; if (m) for (let i = 0; i < size; i++) if (m[i] >= 0) c.v[i] = Math.max(0, c.v[i]) + m[i]; }
   return c.v;
 }
@@ -193,15 +202,19 @@ function renderHour() {
     title = `${hourName(start, k)}, ${is}`;
     here = `${rain[k] === null ? (k < split ? 'not measured' : 'missing') : u.fmt(rain[k])} this hour, ${total[k] === null ? 'total not known' : `${u.fmt(total[k])} ${k < split ? 'fell so far' : 'total by then'}`}`;
   }
+  // The hours that are over can also be looked at as they had been forecast
+  const { was, wasTotal } = shown, before = !!was && b < split, old = before && !!shown.wasMaps && document.querySelector('#source input:checked').value === 'was';
+  $('source').classList.toggle('off', !before);
+  $('then').textContent = !before ? '' : m === 'past' ? `Day-ahead forecast: ${wasTotal[b] === null ? 'missing' : u.fmt(wasTotal[b])}` : `Day-ahead: ${was[k] === null ? 'missing' : u.fmt(was[k])}, ${wasTotal[k] === null ? '–' : u.fmt(wasTotal[k])} so far`;
   $('hourname').textContent = title; $('here').textContent = here;
-  if ($('result').classList.contains('wait')) $('here').textContent = 'Loading…';
+  if ($('result').classList.contains('wait')) { $('here').textContent = 'Loading…'; $('then').textContent = ''; }
   const ready = !!shown.box && shown.maps.some(Boolean);
   let note = shown.mapFailed ? 'The map could not be loaded. Press Show to try again.' : shown.baseFailed ? 'Roads and borders could not be loaded.' : '';
   $('map').classList.toggle('old', !ready);
   if (ready) {
-    $('map').setAttribute('aria-label', `Map of the rain within about ${Math.round(half * 3)} km. The arrow keys move it. ${title}. At the marker: ${here}.`);
-    const gaps = drawMap($('map'), $('legend'), { view: mapView(shown.grid, shown.place.lat, shown.place.lon, HALF), half, moving, values: field(a, b), box: shown.box, base: shown.base || NONE, grid: shown.grid, unit, one: m === 'hour' });
-    if (gaps && !note) note = b < split ? 'Gray: out of reach of the radars and gauges.' : 'Gray: missing.';
+    $('map').setAttribute('aria-label', `Map of the rain within about ${Math.round(half * 3)} km. The arrow keys move it. ${title}. At the marker: ${here}. ${$('then').textContent}${old ? '. The map shows the day-ahead forecast.' : ''}`);
+    const gaps = drawMap($('map'), $('legend'), { view: mapView(shown.grid, shown.place.lat, shown.place.lon, HALF), half, moving, values: field(a, b, old ? shown.wasMaps : shown.maps), box: shown.box, base: shown.base || NONE, grid: shown.grid, unit, one: m === 'hour' });
+    if (gaps && !note) note = b < split && !old ? 'Gray: out of reach of the radars and gauges.' : 'Gray: missing.';
   }
   $('mapnote').textContent = note;
 }
@@ -263,7 +276,7 @@ function readDirect(id, place) {
         // The measured rain comes from the prepared tiles, if they can be had.
         if (info?.past) fetchPast(m.point, true).then(async (p) => {
           if (!p) return;
-          try { p.maps = await rainIn(info.grid, info.past, s.box); } catch { /* the charts are enough */ }
+          try { Object.assign(p, await pastMaps(p, s.box)); } catch { /* the charts are enough */ }
           s.past = p; if (id === token) { hourAt = null; if (s.moved) take(); later(); }
         });
       }
@@ -305,20 +318,22 @@ function render() {
   $('fell').hidden = !split;
   if (fell === null) $('v2').textContent = '–'; else amount($('v2'), fell);
   $('n2').textContent = fell === null ? 'not measured here' : `measured, last ${split} hours${lost ? `, ${lost} missing` : ''}`;
-  $('key').hidden = !split; $('pastmode').hidden = !split;
+  const said = shown.wasTotal?.[split - 1] ?? null;
+  if (said !== null) $('n2').textContent += `; ${u.fmt(said)} was forecast`;
+  $('key').hidden = !split; $('waskey').hidden = $('th3').hidden = $('source').hidden = $('then').hidden = !shown.was; $('pastmode').hidden = !split;
   if (!split && mode() === 'past') setMode('total');
 
   $('svg').setAttribute('aria-label', `Rain each hour and running total. ${fell === null ? '' : `${u.fmt(fell)} fell in the last ${split} hours. `}${u.fmt(sum(ahead))} still expected; heaviest hour ${u.fmt(most)}. Use the arrow keys, or the table below.`);
-  head = draw($('svg'), $('tip'), { start, split, rain, unit: u, now, onpick: pick, least: moving ? peak : null });
+  head = draw($('svg'), $('tip'), { start, split, rain, was: shown.was, unit: u, now, onpick: pick, least: moving ? peak : null });
   $('zone').textContent = `Times are in this device’s time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ')}).`;
 
   if (moving) { renderHour(); return; } // the table follows when the map rests
-  $('th1').textContent = `Rain (${u.name})`; $('th2').textContent = `Total (${u.name})`;
+  $('th1').textContent = `Rain (${u.name})`; $('th2').textContent = `Total (${u.name})`; $('th3').textContent = `Day-ahead forecast (${u.name})`;
   const cell = (mm) => (mm === null ? '–' : u.fmt(mm).split(' ')[0]);
-  const group = (text) => { const tr = document.createElement('tr'), th = document.createElement('th'); th.colSpan = 3; th.scope = 'rowgroup'; th.className = 'group'; th.textContent = text; tr.append(th); return tr; };
+  const group = (text) => { const tr = document.createElement('tr'), th = document.createElement('th'); th.colSpan = 4; th.scope = 'rowgroup'; th.className = 'group'; th.textContent = text; tr.append(th); return tr; };
   const rows = rain.map((r, k) => {
     const tr = document.createElement('tr'), th = document.createElement('th'); th.scope = 'row'; th.textContent = hourName(start, k); tr.append(th);
-    for (const v of [r, total[k]]) { const td = document.createElement('td'); td.textContent = cell(v); tr.append(td); }
+    for (const v of shown.was && k < split ? [r, total[k], shown.was[k]] : [r, total[k]]) { const td = document.createElement('td'); td.textContent = cell(v); tr.append(td); }
     return tr;
   });
   $('rows').replaceChildren(...(split ? [group('Measured'), ...rows.slice(0, split), group('Forecast'), ...rows.slice(split)] : rows));
@@ -356,6 +371,7 @@ $('locate').addEventListener('click', () => {
     status(e.code === 1 ? 'Location is not allowed for this page. You can type the latitude and longitude instead.' : 'The location could not be found. You can type the latitude and longitude instead.', true);
   }, { timeout: 20e3, maximumAge: 600e3 });
 });
+$('source').addEventListener('change', renderHour);
 $('mode').addEventListener('change', () => { if (!byHour()) play(false); renderHour(); });
 $('hour').addEventListener('input', () => { play(false); hourAt = shown.start + ($('hour').value - 1) * HOUR; if (!byHour()) setMode('hour'); renderHour(); });
 $('play').addEventListener('click', () => play(!playing));
