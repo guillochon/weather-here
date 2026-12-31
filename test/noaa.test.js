@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { running } from '../site/chart.js';
+import { running, scale } from '../site/chart.js';
 import { dayAhead, rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
 
 test('the hourly rain is found, not the running total', () => {
@@ -33,6 +33,19 @@ test('the day-ahead forecast is from a long run that started at least a day befo
   assert.deepEqual(dayAhead(t(31, 7)), { id: '2026123006', h: 25 });
   for (let k = 0; k < 24; k++) { const { id, h } = dayAhead(t(30, k)); assert.equal(runTime(id) + h * 3600e3, t(30, k)); seen.add(h); }
   assert.deepEqual([...seen].sort(), [25, 26, 27, 28, 29, 30]);
+});
+
+test('the scale grows at once, shrinks late while moving, and never at rest', () => {
+  const s = {}, at = (time, moving, v, hold = false) => scale(Object.assign(s, { time, moving, hold }), 'sum', v);
+  assert.equal(at(0, false, 4), 4);
+  assert.equal(at(10, true, 10), 11.5);
+  assert.equal(at(20, true, 1), 11.5);
+  assert.equal(at(500, true, 9), 11.5); // not low for long enough
+  assert.equal(at(600, true, 1), 11.5);
+  assert.equal(at(1400, true, 2), 2.3);
+  assert.equal(at(1500, true, 0.1), 2.3);
+  assert.equal(at(9000, false, 0.1), 2.3);
+  assert.equal(at(9100, true, 0.1, true), 2.3);
 });
 
 test('totals: the forecast carries on from the measured hours', () => {

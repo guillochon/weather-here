@@ -26,7 +26,19 @@ export function running(rain, split = 0) {
   });
 }
 
-// d: {least ({tall, sum}: the scales reach at least these, and they grow along), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], band ({lo, hi, end}: the range of the running total, null where there is none; from hour `end` on it is only carried on), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+/** What a scale must reach. It grows at once. While the place is moved it shrinks only after little of it
+ * was in use for a while, as neighbouring places can differ a lot; at rest it never shrinks, so that nothing
+ * jumps when the map is let go. least: {moving, hold (values are still missing), time (ms), and what is kept here}. */
+export function scale(least, name, ...values) {
+  const now = Math.max(...values), before = least[name], low = `${name}Low`, room = least.moving ? 1.15 : 1;
+  if (before === undefined) least[name] = now;
+  else if (now > before) { least[name] = now * room; least[low] = null; }
+  else if (!least.moving || least.hold || now > 0.35 * before) least[low] = null;
+  else if ((least[low] ??= least.time) + 700 < least.time) { least[name] = now * room; least[low] = null; }
+  return least[name];
+}
+
+// d: {least (see scale), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], band ({lo, hi, end}: the range of the running total, null where there is none; from hour `end` on it is only carried on), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
@@ -34,7 +46,7 @@ export function draw(svg, tip, d) {
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
   const u = d.unit, split = d.split || 0, total = running(d.rain, split), was = d.was, wasTotal = was && running(was, split);
   const least = d.least || {};
-  const tall = least.tall = Math.max(least.tall || 0, ...d.rain.map((r) => r ?? 0), ...(was || []).map((r) => r ?? 0)), sum = least.sum = Math.max(least.sum || 0, ...total.filter((t) => t !== null), ...(wasTotal || []), ...(d.band?.hi || []));
+  const tall = scale(least, 'tall', ...d.rain.map((r) => r ?? 0), ...(was || []).map((r) => r ?? 0)), sum = scale(least, 'sum', 0, ...total.filter((t) => t !== null), ...(wasTotal || []), ...(d.band?.hi || []));
   svg.replaceChildren(); tip.hidden = true;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
   const add = (...a) => svg.appendChild(el(...a));

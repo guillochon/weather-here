@@ -24,7 +24,7 @@ let loaded = 0;        // when the forecast was looked up
 let head = null;       // moves the tracking line in the charts
 let half = HALF;       // grid spacings from the middle of the map to its edge
 let moving = false;    // the map is being dragged or zoomed
-let peak = {};         // the scales of the charts do not shrink meanwhile
+let peak = {};         // what the scales of the charts reach, kept while the map is moved
 let fromDevice = false; // the place came from the device: it stays out of the link
 const WIDE = 45, NONE = []; // half the side of the area that is loaded once the map moves
 let name = 'Downtown San Diego'; // of the place in the fields, if it has one
@@ -48,7 +48,8 @@ function outside() {
   status('This place is outside the area of NOAA’s 3 km forecast, which covers the 48 contiguous states and nearby parts of Canada, Mexico and the sea.', true);
 }
 
-async function load() {
+async function load(moved = false) {
+  if (!moved) peak = {}; // another place: fit the charts to it
   const id = ++token, place = readPlace();
   if (!place) { status('Latitude must be between -90 and 90, and longitude between -180 and 180.', true); return; }
   play(false); $('result').classList.add('old');
@@ -157,7 +158,7 @@ async function widen() {
     refresh(); widen(); // it may have moved on meanwhile
   } catch (e) {
     if (s !== shown) return;
-    if (e.status === 404) { info = null; load(); return; } // a newer one was published since: start again with that, here
+    if (e.status === 404) { info = null; load(true); return; } // a newer one was published since: start again with that, here
     s.widening = false; s.mapFailed = true; renderHour();
   }
 }
@@ -347,7 +348,8 @@ function render() {
   if (!split && mode() === 'past') setMode('total');
 
   $('svg').setAttribute('aria-label', `Rain each hour and running total. ${fell === null ? '' : `${u.fmt(fell)} fell in the last ${split} hours. `}${u.fmt(sum(ahead))} still expected; heaviest hour ${u.fmt(most)}. Use the arrow keys, or the table below.`);
-  head = draw($('svg'), $('tip'), { start, split, rain, was: shown.was, band, unit: u, now, onpick: pick, least: moving ? peak : null });
+  peak.moving = moving; peak.time = performance.now(); peak.hold = !!info?.range && !info.range.failed && split > 0 && !shown.direct && !shown.band?.next; // the range is still coming
+  head = draw($('svg'), $('tip'), { start, split, rain, was: shown.was, band, unit: u, now, onpick: pick, least: peak });
   $('zone').textContent = `Times are in this device’s time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ')}).`;
 
   if (moving) { renderHour(); return; } // the table follows when the map rests
@@ -409,7 +411,7 @@ function step() {
   if (dx || dy) moveBy(dx, dy); else renderHour();
 }
 function shift(dx, dy, z = 1) {
-  if (!moving) { moving = true; peak = {}; $('result').classList.add('moving'); }
+  if (!moving) { moving = true; $('result').classList.add('moving'); }
   ox += dx; oy += dy; setZoom(half * z); ask ||= requestAnimationFrame(step);
 }
 function setZoom(h) {
@@ -422,7 +424,7 @@ function settle() {
   moving = false; $('result').classList.remove('moving');
   if (!shown) return;
   if (shown.moved && !fromDevice) keepLink();
-  if (shown.direct && !within(around(shown, HALF), shown.box)) load(); // NOAA's files are still at hand
+  if (shown.direct && !within(around(shown, HALF), shown.box)) load(true); // NOAA's files are still at hand
   else if ($('result').classList.contains('wait')) renderHour(); else render();
 }
 const soon = () => { clearTimeout(rest); rest = setTimeout(settle, 250); };
