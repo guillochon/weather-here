@@ -1,23 +1,23 @@
 // Small tiles of the forecast, made by scripts/build-tiles.mjs.
 // A tile is gzip of 16-bit little-endian numbers in steps of 1/64 mm:
 // for each hour 1..hours, for each row (south to north), for each column.
-import { nearest } from './grid.js';
 
 export const TILE = 50;   // grid points along a side, about 150 km
 export const STEP = 1 / 64; // mm
+const MISSING = 65535;
 
 export function tileOf(grid, p) {
   const tx = Math.floor(p.i / TILE), ty = Math.floor(p.j / TILE);
   const w = Math.min(TILE, grid.nx - tx * TILE), h = Math.min(TILE, grid.ny - ty * TILE);
   return { tx, ty, w, h, offset: (p.j - ty * TILE) * w + p.i - tx * TILE };
 }
-export const tilePath = (run, tx, ty) => `data/${run}/${tx}-${ty}.bin`;
+export const tilePath = (folder, tx, ty) => `data/${folder}/${tx}-${ty}.bin`;
 
-/** The hourly rain (mm) at one point of a tile. */
+/** The hourly rain (mm) at one point of a tile; null where it was not measured. */
 export function pointRain(buffer, tile, hours) {
   if (buffer.byteLength !== tile.w * tile.h * hours * 2) throw new Error('The tile has the wrong size');
   const v = new DataView(buffer), size = tile.w * tile.h;
-  return Array.from({ length: hours }, (_, h) => v.getUint16((h * size + tile.offset) * 2, true) * STEP);
+  return Array.from({ length: hours }, (_, h) => { const x = v.getUint16((h * size + tile.offset) * 2, true); return x === MISSING ? null : x * STEP; });
 }
 
 export async function latest(fresh = false) {
@@ -27,8 +27,8 @@ export async function latest(fresh = false) {
 }
 
 const kept = new Map(); // tiles of this visit
-function load(info, tx, ty) {
-  const path = tilePath(info.run, tx, ty);
+function load(folder, tx, ty) {
+  const path = tilePath(folder, tx, ty);
   if (!kept.has(path)) {
     const p = (async () => {
       const r = await fetch(path);
@@ -41,23 +41,24 @@ function load(info, tx, ty) {
   return kept.get(path);
 }
 
-export async function rainAt(info, lat, lon) {
-  const p = nearest(info.grid, lat, lon);
-  if (!p) return null;
-  const t = tileOf(info.grid, p);
-  return { point: p, rain: pointRain(await load(info, t.tx, t.ty), t, info.hours) };
+// set: {folder, hours}, the forecast or the measured rain
+export async function rainAt(grid, set, p) {
+  const t = tileOf(grid, p);
+  return pointRain(await load(set.folder, t.tx, t.ty), t, set.hours);
 }
 
-/** The rain (mm) in a box of grid points: one array for each hour, rows south to north. */
-export async function rainIn(info, { i0, j0, w, h }) {
-  const out = Array.from({ length: info.hours }, () => new Float32Array(w * h)), jobs = [];
+/** The rain (mm) in a box of grid points: one array for each hour, rows south to north; -1 where not measured. */
+export async function rainIn(grid, set, { i0, j0, w, h }) {
+  const out = Array.from({ length: set.hours }, () => new Float32Array(w * h)), jobs = [];
   for (let ty = Math.floor(j0 / TILE); ty * TILE < j0 + h; ty++) for (let tx = Math.floor(i0 / TILE); tx * TILE < i0 + w; tx++) {
-    jobs.push(load(info, tx, ty).then((buffer) => {
-      const t = tileOf(info.grid, { i: tx * TILE, j: ty * TILE }), v = new DataView(buffer), size = t.w * t.h;
-      if (buffer.byteLength !== size * info.hours * 2) throw new Error('The tile has the wrong size');
+    jobs.push(load(set.folder, tx, ty).then((buffer) => {
+      const t = tileOf(grid, { i: tx * TILE, j: ty * TILE }), v = new DataView(buffer), size = t.w * t.h;
+      if (buffer.byteLength !== size * set.hours * 2) throw new Error('The tile has the wrong size');
       const a0 = Math.max(i0, tx * TILE), a1 = Math.min(i0 + w, tx * TILE + t.w), b0 = Math.max(j0, ty * TILE), b1 = Math.min(j0 + h, ty * TILE + t.h);
-      for (let k = 0; k < info.hours; k++) for (let j = b0; j < b1; j++) for (let i = a0; i < a1; i++)
-        out[k][(j - j0) * w + i - i0] = v.getUint16((k * size + (j - ty * TILE) * t.w + i - tx * TILE) * 2, true) * STEP;
+      for (let k = 0; k < set.hours; k++) for (let j = b0; j < b1; j++) for (let i = a0; i < a1; i++) {
+        const x = v.getUint16((k * size + (j - ty * TILE) * t.w + i - tx * TILE) * 2, true);
+        out[k][(j - j0) * w + i - i0] = x === MISSING ? -1 : x * STEP;
+      }
     }));
   }
   await Promise.all(jobs);

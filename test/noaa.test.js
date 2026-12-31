@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { running } from '../site/chart.js';
 import { rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
 
 test('the hourly rain is found, not the running total', () => {
@@ -23,6 +24,12 @@ test('a run still being published is passed over', async (t) => {
   assert.equal(await newestRun(now), '2026123112');
   assert.equal(await newestRun(now, '2026123112'), null);
   assert.equal(await newestRun(now, '2026123106'), '2026123112');
+});
+
+test('totals: measured hours, then the forecast from zero', () => {
+  assert.deepEqual(running([1, null, 2, 3, 4], 3), [1, 1, 3, 3, 7]);
+  assert.deepEqual(running([null, null, 3, null, 4], 2), [null, null, 3, null, null]);
+  assert.deepEqual(running([1, 2]), [1, 3]);
 });
 
 test('a failed request is tried again, then reported', async (t) => {

@@ -5,10 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    # Whole runs (00, 06, 12, 18 UTC) are out about 2 h 45 min to 3 h 45 min after they start.
-    # GitHub often starts scheduled jobs late or skips some, hence several tries;
-    # a try that finds nothing new stops after a few seconds.
-    - cron: '7,27,47 3-5,8-10,15-17,20-22 * * *'
+    # Measured rain for each hour is out 15 minutes after it. Whole forecasts (00, 06, 12, 18 UTC)
+    # are out about 2 h 45 min to 3 h 45 min after they start. GitHub often starts scheduled jobs
+    # late or skips some, hence two tries an hour; one that finds nothing new stops in seconds.
+    - cron: '20,50 * * * *'
 
 permissions:
   contents: read
@@ -36,13 +36,18 @@ jobs:
         id: live
         if: github.event_name == 'schedule'
         run: |
-          run=$(curl -sf --retry 3 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/latest.json?t=$(date +%s)" | jq -r .run || true)
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-      - name: Decode the newest whole run into tiles
+          id=$(curl -sf --retry 3 "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/latest.json?t=$(date +%s)" | jq -r .id || true)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: cache
+          key: rain-${{ github.run_id }}
+          restore-keys: rain-
+      - name: Make tiles of the newest forecast and measured rain
         id: tiles
         run: node scripts/build-tiles.mjs --unless "$LIVE"
         env:
-          LIVE: ${{ steps.live.outputs.run || 'none' }}
+          LIVE: ${{ steps.live.outputs.id || 'none' }}
       - name: Give this release its own file addresses
         if: steps.tiles.outputs.built == 'true'
         run: node scripts/stamp.mjs "${GITHUB_SHA::8}"

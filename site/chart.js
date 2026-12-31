@@ -15,19 +15,25 @@ export function ticks(max, n = 4) {
   for (let k = 0; ; k++) { out.push(+(k * step).toPrecision(6)); if (k * step >= max - 1e-9) return out; }
 }
 
-/** Running total; stops (null) at the first hour that is not there. */
-export function running(rain) {
-  let s = 0, ok = true;
-  return rain.map((x) => { if (x === null) ok = false; return ok ? (s += x) : null; });
+/** Running totals: of the measured hours (before `split`), and from zero again of the forecast.
+ * A measured hour that is missing is passed over; the forecast's total stops there (null). */
+export function running(rain, split = 0) {
+  let s = 0, known = false, ok = true;
+  return rain.map((x, k) => {
+    if (k === split) s = 0;
+    if (k < split) { if (x !== null) { s += x; known = true; } return known ? s : null; }
+    if (x === null) ok = false;
+    return ok ? (s += x) : null;
+  });
 }
 
-// d: {start (ms), rain: [mm | null], unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+// d: {start (ms), split (hours before it are measured, not forecast), rain: [mm | null], unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
   const small = W < 480, T1 = 42, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, H = T2 + H2 + 28;
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
-  const u = d.unit, total = running(d.rain);
+  const u = d.unit, split = d.split || 0, total = running(d.rain, split);
   const tall = Math.max(...d.rain.map((r) => r ?? 0)), sum = Math.max(0, ...total.filter((t) => t !== null));
   svg.replaceChildren(); tip.hidden = true;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
@@ -58,24 +64,25 @@ export function draw(svg, tip, d) {
     if (text) add('text', { x: (x0 + x1) / 2, y: T2 + H2 + 20, 'text-anchor': 'middle' }, text);
   }
 
-  const gap = slot > 5 ? 2 : 1, bw = Math.min(24, slot - gap), bars = [];
+  const gap = slot > 5 ? 2 : slot > 3 ? 1 : 0.4, bw = Math.min(24, slot - gap), bars = [];
   d.rain.forEach((r, k) => {
     const bx = L + k * slot + (slot - bw) / 2;
     if (r === null) { add('rect', { x: L + k * slot, y: T1, width: slot, height: H1, class: 'gap' }); return; }
     const h = y1(0) - y1(r * u.per);
     if (h < 0.3) return;
     const c = Math.min(4, bw / 2, h), b = y1(0);
-    bars[k] = add('path', { class: 'bar', d: `M${bx},${b}V${b - h + c}q0,${-c} ${c},${-c}h${bw - 2 * c}q${c},0 ${c},${c}V${b}z` });
+    bars[k] = add('path', { class: k < split ? 'bar past' : 'bar', d: `M${bx},${b}V${b - h + c}q0,${-c} ${c},${-c}h${bw - 2 * c}q${c},0 ${c},${c}V${b}z` });
   });
 
-  const pts = [[L, y2(0)]];
-  for (let k = 0; k < n && total[k] !== null; k++) pts.push([L + (k + 1) * slot, y2(total[k] * u.per)]);
-  if (pts.length > 1) {
+  for (const [a, b, c, word] of [[0, split, ' past', ' fell'], [split, n, '', split ? ' to come' : '']]) {
+    const x0 = L + a * slot, pts = [[x0, y2(0)]]; let last = null;
+    for (let k = a; k < b && total[k] !== null; k++) { pts.push([L + (k + 1) * slot, y2(total[k] * u.per)]); last = total[k]; }
+    if (pts.length < 2) continue;
     const p = pts.map((q) => q.map((v) => v.toFixed(1)).join(',')).join('L'), e = pts.at(-1);
-    add('path', { class: 'area', d: `M${p}L${e[0]},${y2(0)}L${L},${y2(0)}z` });
-    add('path', { class: 'line', d: `M${p}` });
-    add('circle', { class: 'dot', cx: e[0], cy: e[1], r: 5 });
-    if (sum > 0) add('text', { class: 'value', x: e[0] - 2, y: e[1] - 10, 'text-anchor': 'end' }, u.fmt(sum));
+    add('path', { class: `area${c}`, d: `M${p}L${e[0]},${y2(0)}L${x0},${y2(0)}z` });
+    add('path', { class: `line${c}`, d: `M${p}` });
+    add('circle', { class: `dot${c}`, cx: e[0], cy: e[1], r: 5 });
+    if (last > 0) add('text', { class: 'value', x: e[0] - 2, y: e[1] - 10, 'text-anchor': 'end' }, u.fmt(last) + word);
   }
 
   if (d.now > d.start && d.now < end) {
@@ -110,7 +117,7 @@ export function draw(svg, tip, d) {
     if (total[k] !== null) { dot.setAttribute('cx', L + (k + 1) * slot); dot.setAttribute('cy', y2(total[k] * u.per)); dot.setAttribute('visibility', 'visible'); }
     const line = (value, label) => { const p = document.createElement('div'), b = document.createElement('b'); b.textContent = value; p.append(b, ` ${label}`); return p; };
     const head = document.createElement('div'); head.textContent = hourName(d.start, k);
-    tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), 'in this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), 'in total by then'));
+    tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : split ? 'expected by then' : 'in total by then'));
     tip.hidden = false;
     const tw = tip.offsetWidth, left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
     tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;

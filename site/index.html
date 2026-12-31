@@ -16,7 +16,7 @@
 <main>
   <header>
     <div><h1>Rain here</h1>
-    <p class="sub">Hour by hour, from NOAA’s 3 km forecast</p></div>
+    <p class="sub">Hour by hour: what fell and what is forecast</p></div>
     <fieldset id="units"><legend class="hidden">Units</legend>
       <label><input type="radio" name="unit" value="in"><span>in</span></label>
       <label><input type="radio" name="unit" value="mm" checked><span>mm</span></label>
@@ -47,11 +47,12 @@
     <dl id="tiles">
       <div class="hero"><dt id="k0">Still to come</dt><dd id="v0"></dd><dd class="note" id="n0"></dd></div>
       <div><dt>Heaviest hour</dt><dd id="v1"></dd><dd class="note" id="n1"></dd></div>
-      <div><dt>Whole forecast</dt><dd id="v2"></dd><dd class="note" id="n2"></dd></div>
+      <div id="fell"><dt>Already fell</dt><dd id="v2"></dd><dd class="note" id="n2"></dd></div>
     </dl>
+    <p id="key"><span><i class="past"></i>Measured (radar and gauges)</span><span><i></i>Forecast</span></p>
     <div id="chart"><svg id="svg" tabindex="0" role="img"></svg><div id="tip" hidden></div></div>
     <div id="player">
-      <button type="button" id="play" class="icon" aria-label="Play the forecast" title="Play the forecast"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path id="playicon" d="M7 4.5v15l13-7.5z"/></svg></button>
+      <button type="button" id="play" class="icon" aria-label="Play" title="Play"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path id="playicon" d="M7 4.5v15l13-7.5z"/></svg></button>
       <div><input id="hour" type="range" min="1" max="84" value="1" aria-label="Hour of the forecast">
       <p><strong id="hourname"></strong> <span id="here"></span></p></div>
     </div>
@@ -64,9 +65,10 @@
         </div>
         <div id="mapside">
           <fieldset id="mode"><legend class="hidden">What the map shows</legend>
-            <label><input type="radio" name="mode" value="total" checked><span>Whole forecast</span></label>
+            <label id="pastmode"><input type="radio" name="mode" value="past"><span>Past 3 days</span></label>
+            <label><input type="radio" name="mode" value="total" checked><span>To come</span></label>
             <label><input type="radio" name="mode" value="hour"><span>Each hour</span></label>
-            <label><input type="radio" name="mode" value="sofar"><span>Total so far</span></label>
+            <label><input type="radio" name="mode" value="sofar"><span>Adding up</span></label>
           </fieldset>
           <ul id="legend"></ul>
           <p id="mapnote" class="sub"></p>
@@ -81,8 +83,8 @@
 
   <footer>
     <p><strong>This is not an official forecast.</strong> It is the raw output of one computer model, which can be wrong about where, when and how much it rains. For forecasts, flood watches and warnings, go to the <a href="https://www.weather.gov/">National Weather Service</a>.</p>
-    <p><strong>Your location.</strong> The page asks your browser for it only when you press the crosshair button. The position stays in your browser and is not stored. When you type an address, the text goes to the address service <a href="https://photon.komoot.io/">Photon</a>, run by komoot in Germany, as you type. An address or coordinates you enter also go into this page’s link, so that you can bookmark it; that part of the link stays in your browser and is not sent to the server. To show the rain, the page downloads the few map tiles around it (of 792) from GitHub, which hosts the page, so GitHub’s server can tell roughly where you looked, to within some tens of kilometers. No map service is used. When you read the forecast straight from NOAA, NOAA is not told the place.</p>
-    <p>Data: <a href="https://registry.opendata.aws/noaa-rrfs/">NOAA RRFS</a> (Rapid Refresh Forecast System), new every six hours. Amounts are rain plus melted snow, for the nearest point of a 3 km grid covering the 48 contiguous states and nearby areas. Map: roads and borders from the <a href="https://www.census.gov/geographies/mapping-files.html">US Census Bureau</a> and <a href="https://www.naturalearthdata.com/">Natural Earth</a>, towns from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0). Coastline and addresses: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. <a href="https://github.com/guillochon/rain-here">How it works</a>.</p>
+    <p><strong>Your location.</strong> The page asks your browser for it only when you press the crosshair button. The position stays in your browser and is not stored. When you type an address, the text goes to the address service <a href="https://photon.komoot.io/">Photon</a>, run by komoot in Germany, as you type. An address or coordinates you enter also go into this page’s link, so that you can bookmark it; that part of the link stays in your browser and is not sent to the server. To show the rain, the page downloads the few map tiles around it (of 792 that cover the whole area) from GitHub, which hosts the page, so GitHub’s server can tell roughly where you looked, to within some tens of kilometers. No map service is used. When you read the forecast straight from NOAA, NOAA is not told the place.</p>
+    <p>Data: <a href="https://registry.opendata.aws/noaa-rrfs/">NOAA RRFS</a> (Rapid Refresh Forecast System), new every six hours. Amounts are rain plus melted snow, for the nearest point of a 3 km grid covering the 48 contiguous states and nearby areas. Measured rain: <a href="https://registry.opendata.aws/noaa-mrms-pds/">NOAA MRMS</a>, an estimate from radar and rain gauges, averaged over about 3 km and an hour or two behind; it is less sure in the mountains, where radar sees poorly. Map: roads and borders from the <a href="https://www.census.gov/geographies/mapping-files.html">US Census Bureau</a> and <a href="https://www.naturalearthdata.com/">Natural Earth</a>, towns from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0). Coastline and addresses: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. <a href="https://github.com/guillochon/rain-here">How it works</a>.</p>
   </footer>
 </main>
 </body>

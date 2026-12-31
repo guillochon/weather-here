@@ -103,7 +103,8 @@ function overlay(d, g, colors, dark) {
   c.font = `12px ${FONT}`; label(`${km} km`, 10, size - 16);
 }
 
-// d: {key, view (mapView), half, values (mm in view.box), base (tiles), grid, unit, one}
+// Returns whether some of the values are missing.
+// d: {key, view (mapView), half, values (mm in view.box, -1 where missing), base (tiles), grid, unit, one}
 export function drawMap(canvas, legend, d) {
   const css = getComputedStyle(canvas), color = (n) => css.getPropertyValue(n).trim();
   const dark = matchMedia('(prefers-color-scheme: dark)').matches, ramp = dark ? DARK : LIGHT;
@@ -116,9 +117,11 @@ export function drawMap(canvas, legend, d) {
   c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = colors.surface; c.fillRect(0, 0, px, px);
 
   const bins = SCALES[d.unit][d.one ? 'one' : 'total'], per = d.unit === 'in' ? 1 / 25.4 : 1;
+  let gaps = false; const blank = color('--grid');
   g.turn(c);
   for (let j = 0; j < box.h; j++) for (let i = 0; i < box.w; i++) {
-    const v = d.values[j * box.w + i] * per; let k = -1; while (k < bins.length - 1 && v >= bins[k + 1]) k++;
+    const v = d.values[j * box.w + i] * per; if (v < 0) { gaps = true; c.fillStyle = blank; c.fillRect(box.i0 + i - 0.53, box.j0 + j - 0.53, 1.06, 1.06); continue; }
+    let k = -1; while (k < bins.length - 1 && v >= bins[k + 1]) k++;
     if (k < 0) continue;
     c.fillStyle = ramp[k]; c.fillRect(box.i0 + i - 0.53, box.j0 + j - 0.53, 1.06, 1.06); // a little over, to hide seams
   }
@@ -126,9 +129,10 @@ export function drawMap(canvas, legend, d) {
   if (key !== overKey) { overlay(d, g, colors, dark); overKey = key; }
   c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(over, 0, 0);
 
-  const lk = `${d.unit}${d.one}${dark}`; if (legend.dataset.key === lk) return; legend.dataset.key = lk;
+  const lk = `${d.unit}${d.one}${dark}`; if (legend.dataset.key === lk) return gaps; legend.dataset.key = lk;
   legend.replaceChildren(...bins.map((b, k) => {
     const li = document.createElement('li'), i = document.createElement('i'); i.style.background = ramp[k];
     li.append(i, k === bins.length - 1 ? `${b}+` : k === 0 ? `${b} ${d.unit}` : String(b)); return li;
   }));
+  return gaps;
 }

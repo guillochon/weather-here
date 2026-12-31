@@ -1,48 +1,101 @@
-// Decode the newest whole RRFS run and write it as small tiles into site/data/.
-//   node scripts/build-tiles.mjs [--unless RUN] [--run RUN]
-// --unless RUN: do nothing when RUN is still the newest (exit code 0, no site/data).
-import { mkdir, writeFile, rm, appendFile } from 'node:fs/promises';
-import { gzipSync } from 'node:zlib';
+// Write the newest whole RRFS run, and the measured rain of the last three days, as small tiles
+// into site/data/.
+//   node scripts/build-tiles.mjs [--unless ID] [--run RUN]
+// --unless ID: do nothing when ID (the "id" in latest.json) is still the newest.
+// Downloads are kept in cache/, so that an hourly job only reads what is new.
+import { mkdir, writeFile, readFile, readdir, rm, appendFile } from 'node:fs/promises';
+import { gzip, gunzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { decode } from '../site/lib/grib2.js';
-import { newestRun, rainMessage, runTime, HOURS, pool } from '../site/lib/noaa.js';
+import { newestRun, rainMessage, runTime, runId, HOURS, pool } from '../site/lib/noaa.js';
 import { TILE, STEP, tilePath } from '../site/lib/tiles.js';
+import { measured, mrmsUrl, MISSING } from './mrms.mjs';
 
+const zip = promisify(gzip), unzip = promisify(gunzip), HOUR = 3600e3, PAST = 72;
 const arg = (n) => { const k = process.argv.indexOf(n); return k > 0 ? process.argv[k + 1] : ''; };
 const say = async (built) => { if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `built=${built}\n`); };
+const root = new URL('../', import.meta.url), site = new URL('site/', root), cache = new URL('cache/', root);
+await mkdir(cache, { recursive: true });
+const range = (n) => Array.from({ length: n }, (_, k) => k);
 
 const run = arg('--run') || await newestRun();
 if (!run) throw new Error('No whole run found in the NOAA bucket');
-if (run === arg('--unless')) { console.log(`${run} is already published`); await say(false); process.exit(0); }
 
-const site = new URL('../site/', import.meta.url);
-let grid, bytes = 0;
-const hours = new Array(HOURS);
-await pool(Array.from({ length: HOURS }, (_, k) => k + 1), 6, async (h) => {
-  const msg = await rainMessage(run, h), d = decode(msg);
-  bytes += msg.length;
+/** The end of the newest measured hour, looking back a few hours. */
+async function newestMeasured() {
+  const now = Math.floor(Date.now() / HOUR) * HOUR;
+  for (let k = 0; k < 8; k++) {
+    const r = await fetch(mrmsUrl(now - k * HOUR, 1), { method: 'HEAD', signal: AbortSignal.timeout(30e3) });
+    if (r.ok) return now - k * HOUR;
+  }
+  return null;
+}
+// The forecast must not wait for the measurements: without them it is published alone.
+let obsEnd = null;
+try { obsEnd = await newestMeasured(); } catch (e) { console.warn('::warning::Measured rain:', e.message); }
+const id = `${run}-${obsEnd ? runId(obsEnd) : 'none'}`, live = arg('--unless');
+if (id === live || (!obsEnd && live.startsWith(run))) { console.log(`${id}: nothing newer than ${live}`); await say(false); process.exit(0); }
+
+let read = 0;
+const used = new Set();
+/** From the cache, or made and put there. */
+async function keep(name, make) {
+  used.add(name);
+  try { return await unzip(await readFile(new URL(name, cache))); } catch { /* not there yet */ }
+  const b = await make();
+  if (b) { read++; await writeFile(new URL(name, cache), await zip(b, { level: 3 })); } else used.delete(name);
+  return b;
+}
+const bytes = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
+const numbers = (b) => new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+
+// The forecast
+let grid;
+const forecast = new Array(HOURS);
+await pool(range(HOURS).map((k) => k + 1), 6, async (h) => {
+  const d = decode(new Uint8Array(await keep(`rrfs-${run}-${h}`, async () => Buffer.from(await rainMessage(run, h)))));
   if (grid && JSON.stringify(grid) !== JSON.stringify(d.grid)) throw new Error(`Hour ${h} has another grid`);
   grid = d.grid;
   const q = new Uint16Array(d.values.length);
   for (let i = 0; i < q.length; i++) {
     const x = Math.round(d.values[i] / STEP);
-    if (!(x >= 0 && x <= 65535)) throw new Error(`Hour ${h}: impossible rain, ${d.values[i]} mm`);
+    if (!(x >= 0 && x < MISSING)) throw new Error(`Hour ${h}: impossible rain, ${d.values[i]} mm`);
     q[i] = x;
   }
-  hours[h - 1] = q;
+  forecast[h - 1] = q;
 });
 
+// The measurements. An hour from pass 1 is read again until pass 2 is out.
+const past = new Array(PAST);
+let gaps = 0;
+if (obsEnd) await pool(range(PAST), 4, async (k) => {
+  const end = obsEnd - (PAST - 1 - k) * HOUR, name = `mrms-${runId(end)}`;
+  let b = null;
+  try {
+    b = await keep(`${name}-2`, async () => { const m = await measured(grid, end, [2]); return m && bytes(m.data); })
+      || await keep(`${name}-1`, async () => { const m = await measured(grid, end, [1]); return m && bytes(m.data); });
+  } catch (e) { console.warn(`::warning::Measured rain, ${name}: ${e.message}`); }
+  if (b) past[k] = numbers(b); else { gaps++; past[k] = new Uint16Array(grid.nx * grid.ny).fill(MISSING); }
+});
+for (const f of await readdir(cache)) if (!used.has(f)) await rm(new URL(f, cache));
+
 await rm(new URL('data/', site), { recursive: true, force: true });
-await mkdir(new URL(`data/${run}/`, site), { recursive: true });
-let count = 0, out = 0, biggest = 0;
-for (let ty = 0; ty * TILE < grid.ny; ty++) for (let tx = 0; tx * TILE < grid.nx; tx++) {
-  const w = Math.min(TILE, grid.nx - tx * TILE), h = Math.min(TILE, grid.ny - ty * TILE);
-  const buf = Buffer.alloc(w * h * HOURS * 2);
-  let o = 0;
-  for (const q of hours) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++, o += 2) buf.writeUInt16LE(q[(ty * TILE + j) * grid.nx + tx * TILE + i], o);
-  const z = gzipSync(buf, { level: 9 });
-  await writeFile(new URL(tilePath(run, tx, ty), site), z);
-  count++; out += z.length; biggest = Math.max(biggest, z.length);
+async function cut(folder, hours) {
+  await mkdir(new URL(`data/${folder}/`, site), { recursive: true });
+  let size = 0, big = 0;
+  const all = range(Math.ceil(grid.ny / TILE)).flatMap((ty) => range(Math.ceil(grid.nx / TILE)).map((tx) => [tx, ty]));
+  await pool(all, 8, async ([tx, ty]) => {
+    const w = Math.min(TILE, grid.nx - tx * TILE), h = Math.min(TILE, grid.ny - ty * TILE), v = new Uint16Array(w * h * hours.length); // little-endian, as on every machine here
+    let o = 0;
+    for (const q of hours) for (let j = 0; j < h; j++, o += w) { const a = (ty * TILE + j) * grid.nx + tx * TILE; v.set(q.subarray(a, a + w), o); }
+    const z = await zip(bytes(v), { level: 9 });
+    await writeFile(new URL(tilePath(folder, tx, ty), site), z); size += z.length; big = Math.max(big, z.length);
+  });
+  console.log(`${folder}: ${all.length} tiles, ${(size / 1e6).toFixed(1)} MB, biggest ${(big / 1e3).toFixed(0)} kB`);
 }
-await writeFile(new URL('data/latest.json', site), JSON.stringify({ run, start: new Date(runTime(run)).toISOString(), hours: HOURS, grid }));
+await cut(run, forecast);
+const info = { id, run, start: new Date(runTime(run)).toISOString(), hours: HOURS, grid };
+if (obsEnd && gaps < PAST) { info.past = { folder: `past-${runId(obsEnd)}`, end: new Date(obsEnd).toISOString(), hours: PAST }; await cut(info.past.folder, past); }
+await writeFile(new URL('data/latest.json', site), JSON.stringify(info));
 await say(true);
-console.log(`${run}: read ${(bytes / 1e6).toFixed(1)} MB, wrote ${count} tiles, ${(out / 1e6).toFixed(1)} MB; biggest ${(biggest / 1e3).toFixed(0)} kB`);
+console.log(`${id}: ${read} new downloads, ${gaps} measured hours missing`);
