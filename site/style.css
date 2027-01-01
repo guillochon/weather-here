@@ -61,7 +61,7 @@ fieldset input:checked + span { background: var(--grid); color: var(--ink); font
 fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-offset: -3px; }
 
 /* The switch between rain, temperature and wind */
-#layers { --tone: #1f6fd0; position: relative; display: grid; grid-template-columns: repeat(3, 1fr); max-width: 560px; height: 60px; margin: 4px auto 16px; padding: 5px; border: 0; border-radius: 30px; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none;
+#layers { --tone: #1f6fd0; position: relative; display: grid; grid-template-columns: repeat(3, 1fr); max-width: 560px; height: 60px; margin: 4px auto 16px; padding: 5px; border: 0; border-radius: 30px; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
   background: color-mix(in srgb, var(--tone) 13%, var(--surface)); box-shadow: inset 0 1px 4px rgba(0,0,0,.16), 0 8px 26px -10px color-mix(in srgb, var(--tone) 70%, transparent); transition: background .5s, box-shadow .5s; }
 #layers[data-near=temperature] { --tone: #e0541c; }
 #layers[data-near=wind] { --tone: #0f8a83; }
@@ -70,7 +70,7 @@ fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-
 #thumb > div { position: absolute; inset: 0; overflow: hidden; border-radius: 25px; box-shadow: 0 2px 8px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.35); }
 #layers.held #thumb { transition: none; }
 #layers.held #thumb > div { scale: 1.04; }
-.scene { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity .4s; }
+.scene { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity .25s; }
 .held .scene { transition: none; }
 .scene.rain { background: linear-gradient(120deg, #2b7fe3, #1a57b0 60%, #4a3fb8); }
 .scene.temperature { background: linear-gradient(120deg, #b3264a, #cf4416 55%, #e07a12); opacity: 0; }
@@ -110,8 +110,8 @@ fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-
 #layers span svg { flex: none; transition: transform .4s cubic-bezier(.3,1.6,.5,1); }
 #layers input:checked + span svg { transform: scale(1.14); } #layers label:hover svg { transform: scale(1.14) rotate(-6deg); }
 @media (max-width: 480px) { #layers span, #layers input:checked + span { flex-direction: column; gap: 0; font-size: 12.5px; line-height: 1.2; } #layers span svg { width: 22px; height: 22px; } #layers { height: 64px; border-radius: 32px; } #thumb > div { border-radius: 27px; } }
-/* Less motion: the pill jumps rather than slides. The scenes are slow and small, and go on. */
-@media (prefers-reduced-motion: reduce) { #thumb, #layers span svg { transition: none !important; } }
+/* Less motion: the pill jumps rather than slides, and its color with it, or the old one would flash at the new place. The scenes are slow and small, and go on. */
+@media (prefers-reduced-motion: reduce) { #layers, #thumb, #thumb .scene, #layers span, #layers span svg { transition: none !important; } }
 @media (forced-colors: active) { #layers input:checked + span { outline: 3px solid Highlight; border-radius: 25px; } }
 
 
