@@ -6,7 +6,7 @@ import { addressBox } from './search.js';
 import { toHash, fromHash, layerOf, withLayer } from './lib/link.js';
 import { seriesNow, fieldNow } from './lib/layers.js';
 import { draw, hourName, running } from './chart.js';
-import { drawLines, instant } from './lines.js';
+import { drawLines, instant, reach } from './lines.js';
 import { layerSwitch } from './switch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +41,7 @@ let loaded = 0;        // when the forecast was looked up
 let head = null;       // moves the tracking line in the charts
 let half = HALF;       // grid spacings from the middle of the map to its edge
 let moving = false;    // the map is being dragged or zoomed
-let peak = {}, peaks = {}; // what the scales of the charts reach, of rain and of the others, kept while the map is moved
+let peak = {}, peaks = {}, least = {}; // what the scales of the charts reach, of rain, of the others and of the mini charts, kept while the map is moved
 let fromDevice = false; // the place came from the device: it stays out of the link
 const WIDE = 45, BEYOND = 20, NONE = []; // half the side of the area that is loaded once the map moves, or that much more than is on show
 const FAR = ZOOMS[0] + BEYOND;           // the same when reading from NOAA, where zooming out later would mean reading again
@@ -66,9 +66,10 @@ function outside() {
   status('This place is outside the area of NOAA’s 3 km forecast, which covers the 48 contiguous states and nearby parts of Canada, Mexico and the sea.', true);
 }
 
+const retry = () => { for (const l in MORE) for (const set of [info?.[l], info?.[l]?.past, info?.[l]?.was]) if (set) set.failed = false; };
 async function load(moved = false) {
-  for (const l in MORE) for (const set of [info?.[l], info?.[l]?.past, info?.[l]?.was]) if (set) set.failed = false; // try again
-  if (!moved) { peak = {}; peaks = {}; } // another place: fit the charts to it
+  retry();
+  if (!moved) { peak = {}; peaks = {}; least = {}; } // another place: fit the charts to it
   const id = ++token, place = readPlace();
   if (!place) { status('Latitude must be between -90 and 90, and longitude between -180 and 180.', true); return; }
   play(false); $('result').classList.add('old');
@@ -228,12 +229,12 @@ const setMode = (m) => { document.querySelector(`${layer === 'rain' ? '#mode' : 
 const byHour = () => ['hour', 'sofar', 'gust', 'speed'].includes(mode()); // the modes that follow the player
 /** The hours of the chart and the player. For temperature and wind the value of an hour is that at its end;
  * those before `split` are estimates, and the forecast begins at hour `shift`. */
-function axis() {
-  if (layer === 'rain') return { start: shown.start, n: shown.rain.length };
-  const ran = runTime(info.run), past = before(), start = past ? Date.parse(past.end) - past.hours * HOUR : ran, shift = (ran - start) / HOUR;
-  return { start, n: shift + info.hours, split: past ? past.hours : 0, shift };
+function axis(l = layer) {
+  if (l === 'rain') return { start: shown.start, n: shown.rain.length };
+  const ran = runTime(info.run), past = before(l), start = past ? Date.parse(past.end) - past.hours * HOUR : ran, shift = (ran - start) / HOUR;
+  return { start, n: shift + info[l].hours, split: past ? past.hours : 0, shift };
 }
-const before = () => { const p = info?.[layer]?.past; return p && !p.failed ? p : null; };
+const before = (l = layer) => { const p = info?.[l]?.past; return p && !p.failed ? p : null; };
 
 // Everything that follows the chosen hour: the tracking line, the text beside the player and the map
 function renderHour() {
@@ -284,18 +285,42 @@ function arrived(e) {
 /** The same for a tile of the past hours, which the page can do without. */
 const arrivedOf = (set) => (e) => { if (e && e.status !== 404) { set.failed = true; soonRender(); } else arrived(e); };
 function soonRender() {
-  due ||= requestAnimationFrame(() => { due = 0; if (shown && layer !== 'rain') render(); });
+  due ||= requestAnimationFrame(() => { due = 0; if (shown) render(); });
 }
 /** Their values at the place, for all hours of axis(), in the unit on show, or null while they are on the way.
- * was, wasSecond: what had been forecast for the past ones, a day ahead; null when it is not there. */
-function series() {
-  const set = info?.[layer]; if (!set || set.failed || !shown) return null;
-  const wind = layer === 'wind', { of } = MORE[layer][unit], past = before(), first = wind ? 'gust' : 'temperature', { n, split, shift } = axis(), same = (x) => x;
-  const at = (s, what, then) => seriesNow(shown.grid, s, layer, what, shown.point, then), ahead = at(set, first, arrived), near = past && at(past, first, arrivedOf(past));
+ * was, wasSecond: what had been forecast for the past ones, a day ahead; null when it is not there, or not asked for (said). */
+function series(l = layer, said = true) {
+  const set = info?.[l]; if (!set || set.failed || !shown) return null;
+  const wind = l === 'wind', { of } = MORE[l][unit], past = before(l), first = wind ? 'gust' : 'temperature', { n, split, shift } = axis(l), same = (x) => x;
+  const at = (s, what, then) => seriesNow(shown.grid, s, l, what, shown.point, then), ahead = at(set, first, arrived), near = past && at(past, first, arrivedOf(past));
   if (!ahead || (past && !near)) return null;
   const row = (what, f) => { const a = past && at(past, what, arrivedOf(past)), b = at(set, what, arrived); return Array.from({ length: n }, (_, k) => { const v = k < split ? a[k] : b[k - shift] ?? null; return v === null ? null : f(v); }); };
-  const old = past && set.was && !set.was.failed ? set.was : null, then = (what) => at(old, what, arrivedOf(old))?.map((v) => (v === null ? null : of(v))) ?? null;
+  const old = said && past && set.was && !set.was.failed ? set.was : null, then = (what) => at(old, what, arrivedOf(old))?.map((v) => (v === null ? null : of(v))) ?? null;
   return { main: row(first, of), second: wind ? row('speed', of) : null, from: wind ? row('from', same) : null, was: old && then(first), wasSecond: old && wind ? then('speed') : null };
+}
+/** What the page is not about, for the n hours from `start`, as mini charts; and what they say of hour k. */
+function others(start, n) {
+  const rainUnit = UNITS[unit], minis = [], says = [];
+  least.moving = moving; least.time = performance.now();
+  for (const l of ['rain', 'temperature', 'wind']) {
+    if (l === layer || (l !== 'rain' && !info?.[l])) continue;
+    if (l === 'rain') {
+      const shift = Math.round((start - shown.start) / HOUR), known = !shown.moved || take(), of = (row) => Array.from({ length: n }, (_, k) => (known ? row[k + shift] : null) ?? null);
+      const rain = of(shown.rain), snow = of(shown.snow), most = Math.max(0, ...rain.map((x) => x ?? 0));
+      minis.push({ kind: l, rain, snow, title: most > 0 ? `Rain and snow${snow.some((x) => rainUnit.shows(x ?? 0)) ? ' (purple)' : ''}, heaviest hour ${rainUnit.fmt(most)}` : 'Rain and snow: none' });
+      says.push((k) => (rain[k] === null ? null : [rainUnit.fmt(rain[k]), rainUnit.shows(snow[k] ?? 0) ? `rain and snow in the hour before, ${rainUnit.fmt(snow[k])} of it snow` : 'rain in the hour before']));
+      continue;
+    }
+    const s = series(l, false), wind = l === 'wind', title = wind ? 'Gusts' : 'Temperature', u = MORE[l][unit], write = (x) => (wind ? u.fmt(x) : `${whole(x)}${u.name}`);
+    if (!s) { minis.push({ kind: l, title: `${title}: ${info[l].failed ? 'not available' : 'loading…'}`, values: null }); continue; }
+    const a = axis(l), shift = Math.round((start - a.start) / HOUR), values = Array.from({ length: n }, (_, k) => s.main[k + shift] ?? null), all = values.filter((x) => x !== null);
+    if (!all.length) { minis.push({ kind: l, title: `${title}: missing`, values: null }); continue; }
+    const from = Math.min(...all), to = Math.max(...all), floor = wind ? (unit === 'in' ? 20 : 30) : unit === 'in' ? 20 : 10;
+    let { lo, hi } = reach(least, l + unit, wind ? 0 : from, to); if (hi - lo < floor) { lo = wind ? 0 : (lo + hi - floor) / 2; hi = lo + floor; }
+    minis.push({ kind: l, title: wind ? `Gusts, up to ${write(to)}` : `Temperature, ${whole(from)} to ${write(to)}`, values, lo, hi, split: Math.max(0, Math.min(n, a.split - shift)), level: wind ? null : unit === 'in' ? 32 : 0 });
+    says.push((k) => (values[k] === null ? null : [write(values[k]), wind ? 'gusts' : 'temperature']));
+  }
+  return { minis, more: (k) => says.map((f) => f(k)).filter(Boolean) };
 }
 /** The value nearest to now, from 0. */
 const soonest = ({ start, n }) => Math.max(0, Math.min(n - 1, Math.round((Date.now() - start) / HOUR) - 1));
@@ -336,20 +361,18 @@ function renderLayer() {
     else { $('b3').textContent = `${whole(Math.min(...known))} to ${whole(Math.max(...known))}${u.name}`; $('c3').textContent = 'estimated from weather stations'; }
     $('d3').textContent = mean === null ? '' : `day-ahead forecast${wind ? ' of gusts' : ''} off by ${mean}${wind ? ` ${u.name}` : u.name} on average`;
   }
-  // The rain of the same hours, where it is known
-  const shift = Math.round((start - shown.start) / HOUR), known = !shown.moved || take(), of = (row) => Array.from({ length: n }, (_, k) => (known ? row[k + shift] : null) ?? null);
-  const rain = of(shown.rain), snow = of(shown.snow), most = Math.max(0, ...rain.map((x) => x ?? 0));
-  const wet = (k) => (rain[k] === null ? [] : [[rainUnit.fmt(rain[k]), rainUnit.shows(snow[k] ?? 0) ? `rain and snow in the hour before, ${rainUnit.fmt(snow[k])} of it snow` : 'rain in the hour before']]);
+  // The rain and the rest of the same hours, where they are known
+  const { minis, more } = others(start, n), { rain } = minis[0];
   $('svg').setAttribute('aria-label', `${wind ? 'Wind and gusts' : 'Temperature'} hour by hour. ${[0, 1, 2].map((k) => `${$('a' + k).textContent}: ${$('b' + k).firstChild.textContent}, ${$('c' + k).textContent}.`).join(' ')} ${split ? `${$('a3').textContent}: ${$('b3').textContent}.` : ''} Use the arrow keys, or the table below.`);
   peaks.moving = moving; peaks.time = performance.now();
   head = drawLines($('svg'), $('tip'), {
     least: peaks, name: layer + unit, title: wind ? 'Gusts and wind' : 'Temperature', start, unit: u.name, fmt: wind ? whole : u.fmt, low: wind, floor: wind ? (unit === 'in' ? 20 : 30) : unit === 'in' ? 20 : 10,
     split, was: s.was, lines: [{ values: s.main, kind: 'main' }, ...(wind ? [{ values: s.second, kind: 'second' }] : [])], from: s.from, peak,
-    level: wind ? null : { value: unit === 'in' ? 32 : 0, label: 'Freezing' }, rain, snow, strip: most > 0 ? `Rain and snow${snow.some((x) => rainUnit.shows(x ?? 0)) ? ' (purple)' : ''}, heaviest hour ${rainUnit.fmt(most)}` : 'Rain and snow: none',
+    level: wind ? null : { value: unit === 'in' ? 32 : 0, label: 'Freezing' }, minis,
     tips: (k) => {
       const is = k < split ? 'estimated' : 'forecast', said = s.was?.[k] ?? null, old = said === null ? [] : [[wind ? u.fmt(said) : `${whole(said)}${u.name}`, `day-ahead forecast${wind ? ' of gusts' : ''}`]];
-      if (s.main[k] === null) return [['–', 'missing'], ...old, ...wet(k)];
-      return wind ? [[u.fmt(s.main[k]), `gusts, ${is}`], [u.fmt(s.second[k]), `wind from the ${POINTS[s.from[k]]}`], ...old, ...wet(k)] : [[`${whole(s.main[k])}${u.name}`, is], ...old, ...wet(k)];
+      if (s.main[k] === null) return [['–', 'missing'], ...old, ...more(k)];
+      return wind ? [[u.fmt(s.main[k]), `gusts, ${is}`], [u.fmt(s.second[k]), `wind from the ${POINTS[s.from[k]]}`], ...old, ...more(k)] : [[`${whole(s.main[k])}${u.name}`, is], ...old, ...more(k)];
     }, now, onpick: pick,
   });
   if (!moving) {
@@ -400,7 +423,7 @@ function renderLayerHour() {
 
 /** Change what the page shows. */
 function setLayer(l) {
-  play(false); layer = l; document.documentElement.dataset.layer = l; const rain = l === 'rain';
+  play(false); layer = l; retry(); document.documentElement.dataset.layer = l; const rain = l === 'rain';
   for (const id of ['tiles', 'mode']) $(id).hidden = !rain;
   for (const id of ['cards', 'mode2']) $(id).hidden = rain;
   $('key2').hidden = rain; if (!rain) $('key').hidden = true;
@@ -555,7 +578,7 @@ function render() {
 
   $('svg').setAttribute('aria-label', `Rain and snow each hour and running total. ${fell === null ? '' : `${u.fmt(fell)} fell in the last ${split} hours. `}${u.fmt(sum(ahead))} still expected; heaviest hour ${u.fmt(most)}. Use the arrow keys, or the table below.`);
   peak.moving = moving; peak.time = performance.now(); peak.hold = !!info?.range && !info.range.failed && split > 0 && !shown.direct && !shown.band?.next; // the range is still coming
-  head = draw($('svg'), $('tip'), { start, split, rain, snow: shown.snow, was: shown.was, band, unit: u, now, onpick: pick, least: peak });
+  head = draw($('svg'), $('tip'), { start, split, rain, snow: shown.snow, was: shown.was, band, unit: u, ...others(start, n), now, onpick: pick, least: peak });
   $('zone').textContent = `Times are in this device’s time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ')}).`;
 
   if (moving) { renderHour(); return; } // the table follows when the map rests

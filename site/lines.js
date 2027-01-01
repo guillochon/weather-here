@@ -1,5 +1,5 @@
-// The chart of temperature or wind: lines over the hours, the past ones in a color of their own, with the rain and snow of the same hours in a strip below.
-import { el, timeAxis, nowLine, control, tipLine, putTip } from './chart.js';
+// The chart of temperature or wind: lines over the hours, the past ones in a color of their own, with the other things of the same hours in mini charts below.
+import { el, timeAxis, nowLine, control, tipLine, putTip, pieces, miniRows, drawMinis } from './chart.js';
 const HOUR = 3600e3;
 
 /** Round steps that cover lo ... hi, about n of them. */
@@ -33,12 +33,12 @@ export function turns(values, start) {
 
 // d: {least, name, title, start (ms; value k is for k + 1 hours later), unit (name of it), fmt, low (the scale begins at 0), floor (least height of the scale),
 //     lines: [{values, kind: 'main' | 'second'}], in the unit, null where missing, main one first; split: hours before it are estimates, not forecast; was: what had been forecast of the main one for those, or null; level: {value, label} or null; from: [0-15 | null] or null,
-//     peak: the hour to name, or null for the turning points of every day; rain, snow: [mm | null], amount(mm), shows(mm), strip (title), tips(k): [[value, label]], now, onpick}
+//     peak: the hour to name, or null for the turning points of every day; minis (see drawMinis), tips(k): [[value, label]], now, onpick}
 // Returns head(k), as draw() in chart.js.
 export function drawLines(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, main = d.lines[0].values, n = main.length, slot = (W - L - R) / n;
-  const small = W < 480, T1 = 62, H1 = small ? 150 : 220, room = d.from ? 30 : 0, T2 = T1 + H1 + room + 34, H2 = small ? 30 : 38, H = T2 + H2 + 28;
-  const x = (t) => L + (t - d.start) / HOUR * slot, px = (k) => L + (k + 1) * slot, rows = [[T1, H1], [T2, H2]];
+  const small = W < 480, T1 = 62, H1 = small ? 150 : 220, room = d.from ? 30 : 0, rows = [[T1, H1], ...miniRows(d.minis, T1 + H1 + room, small)], foot = rows.at(-1)[0] + rows.at(-1)[1], H = foot + 28;
+  const x = (t) => L + (t - d.start) / HOUR * slot, px = (k) => L + (k + 1) * slot;
   svg.replaceChildren(); tip.hidden = true;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
   const add = (...a) => svg.appendChild(el(...a));
@@ -57,18 +57,9 @@ export function drawLines(svg, tip, d) {
     add('text', { class: 'leveltext', x: px(best), y: at - 5 }, d.level.label);
   }
 
-  // The strip of rain and snow, against its own highest hour, or 1/20 inch
-  add('text', { x: 0, y: T2 - 8 }, d.strip); add('line', { class: 'axis', x1: L, x2: W - R, y1: T2 + H2, y2: T2 + H2 });
-  const top = Math.max(1.27, ...d.rain.map((v) => v ?? 0)), bw = Math.max(1, slot - (slot > 5 ? 2 : 0.6));
-  d.rain.forEach((v, k) => {
-    if (!(v > 0)) return;
-    const h = v / top * H2, w = Math.min(v, d.snow[k] ?? 0) / v * h, at = { x: L + k * slot + (slot - bw) / 2, width: bw };
-    if (h - w > 0.3) add('rect', { ...at, class: 'drop', y: T2 + H2 - h + w, height: h - w });
-    if (w > 0.3) add('rect', { ...at, class: 'flake', y: T2 + H2 - h, height: w });
-  });
+  drawMinis(add, d.minis, rows.slice(1), { L, R, W, n, slot });
 
   // A line stops where a number is missing, and between the estimates and the forecast, which are two different things
-  const pieces = (v, a, b) => { const out = []; let now = null; for (let k = a; k < b; k++) if (v[k] === null) now = null; else { if (!now) out.push(now = []); now.push(k); } return out; };
   const path = (v, ks) => `M${ks.map((k) => `${px(k).toFixed(1)},${y(v[k]).toFixed(1)}`).join('L')}`;
   for (const l of [...d.lines].reverse()) for (const [a, b, past] of [[0, d.split, ' past'], [d.split, n, '']]) for (const ks of pieces(l.values, a, b)) {
     const kind = l.kind + (l.kind === 'main' ? past : '');
@@ -93,12 +84,12 @@ export function drawLines(svg, tip, d) {
 
   const marks = (c) => d.lines.map((l) => el('circle', { class: `dot ${l.kind}`, r: c }));
   const track = add('g', { class: 'track', visibility: 'hidden' }), spots = marks(5);
-  track.append(el('line', { x1: 0, x2: 0, y1: T1 - 6, y2: T1 + H1 }), el('line', { x1: 0, x2: 0, y1: T2, y2: T2 + H2 }), el('path', { d: `M-5,${T1 - 8}h10l-5,7z` }), ...spots);
+  track.append(el('line', { x1: 0, x2: 0, y1: T1 - 6, y2: T1 + H1 }), ...rows.slice(1).map(([t, h]) => el('line', { x1: 0, x2: 0, y1: t, y2: t + h })), el('path', { d: `M-5,${T1 - 8}h10l-5,7z` }), ...spots);
   const head = (k) => {
     track.setAttribute('visibility', k === null ? 'hidden' : 'visible'); if (k === null) return;
     track.setAttribute('transform', `translate(${px(k)},0)`); spots.forEach((s, q) => { const v = d.lines[q].values[k]; s.setAttribute('visibility', v === null ? 'hidden' : 'inherit'); if (v !== null) s.setAttribute('cy', y(v)); });
   };
-  const cross = add('line', { class: 'cross', y1: T1, y2: T2 + H2, visibility: 'hidden' }), dots = marks(5); for (const c of dots) { c.setAttribute('visibility', 'hidden'); svg.append(c); }
+  const cross = add('line', { class: 'cross', y1: T1, y2: foot, visibility: 'hidden' }), dots = marks(5); for (const c of dots) { c.setAttribute('visibility', 'hidden'); svg.append(c); }
   const hide = () => { tip.hidden = true; for (const e of [cross, ...dots]) e.setAttribute('visibility', 'hidden'); };
   const show = (k) => {
     cross.setAttribute('x1', px(k)); cross.setAttribute('x2', px(k));

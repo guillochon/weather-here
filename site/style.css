@@ -1,17 +1,17 @@
 :root {
   color-scheme: light dark;
   --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink2: #666; --grid: #e7e7e7; --axis: #c2c2c2;
-  --rain: #257de0; --series: var(--rain); --past: #00b894; --snow: #6a2fc4; --border: rgba(11,11,11,.1); --field: #fff; --warn: #fbb315;
+  --rain: #257de0; --series: var(--rain); --warm: #d4511a; --windy: #0f857e; --past: #00b894; --snow: #6a2fc4; --border: rgba(11,11,11,.1); --field: #fff; --warn: #fbb315;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
-    --rain: #338ced; --series: var(--rain); --past: #00a888; --snow: #8f3fd0; --border: rgba(255,255,255,.12); --field: #191919;
+    --rain: #338ced; --series: var(--rain); --warm: #f0824a; --windy: #2bb5ab; --past: #00a888; --snow: #8f3fd0; --border: rgba(255,255,255,.12); --field: #191919;
   }
 }
-:root[data-layer=temperature] { --series: #d4511a; }
-:root[data-layer=wind] { --series: #0f857e; --past: #b97a00; }
-@media (prefers-color-scheme: dark) { :root[data-layer=temperature] { --series: #f0824a; } :root[data-layer=wind] { --series: #2bb5ab; --past: #c98a12; } }
+:root[data-layer=temperature] { --series: var(--warm); }
+:root[data-layer=wind] { --series: var(--windy); --past: #b97a00; }
+@media (prefers-color-scheme: dark) { :root[data-layer=wind] { --past: #c98a12; } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -161,6 +161,7 @@ svg#svg:focus:not(:focus-visible) { outline: none; }
 #svg .line.second { stroke: var(--ink2); stroke-width: 1.5; } #svg .area.second { fill: var(--ink2); opacity: .12; } #svg .dot.second, #svg .track .dot.second { fill: var(--ink2); }
 #svg .level { stroke: #3b7fd4; stroke-dasharray: 3 4; } #svg .leveltext { fill: #3b7fd4; }
 #svg .drop { fill: var(--rain); } #svg .flake { fill: var(--snow); }
+#svg .mini { --tone: var(--warm); fill: none; stroke: var(--tone); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; } #svg .mini.wind { --tone: var(--windy); } #svg .mini.fill { fill: var(--tone); stroke: none; opacity: .12; }
 #svg .vane { fill: none; stroke: var(--ink2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #svg .line.past { stroke: var(--past); }
 #svg .band { fill: var(--series); opacity: .28; stroke: none; }

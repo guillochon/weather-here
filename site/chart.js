@@ -44,6 +44,36 @@ export function nowLine(add, x, W, L, rows) {
   add('text', { class: 'nowtext', x, y: rows[0][0] - 27, 'text-anchor': anchor }, 'Now');
 }
 
+/** The runs of hours from a to b where v has a number. */
+export const pieces = (v, a, b) => { const out = []; let now = null; for (let k = a; k < b; k++) if (v[k] === null) now = null; else { if (!now) out.push(now = []); now.push(k); } return out; };
+/** Where the mini charts go: [top, height] of each, under a chart that ends at `foot`. */
+export const miniRows = (minis, foot, small) => minis.map((_, q) => { const h = small ? 30 : 38; return [foot + 34 + q * (h + 32), h]; });
+/** Mini charts of what the page is not about, each in its own color, whatever page it is on.
+ * minis: [{kind: 'rain' | 'temperature' | 'wind', title, rain, snow (mm | null), or values (null where missing, or null while they are on the way), lo, hi, split (see drawLines), level}] */
+export function drawMinis(add, minis, rows, { L, R, W, n, slot }) {
+  minis.forEach((m, q) => {
+    const [T, H] = rows[q], foot = T + H;
+    add('text', { x: 0, y: T - 8 }, m.title); add('line', { class: 'axis', x1: L, x2: W - R, y1: foot, y2: foot });
+    if (m.kind === 'rain') { // against its own highest hour, or 1/20 inch
+      const top = Math.max(1.27, ...m.rain.map((v) => v ?? 0)), bw = Math.max(1, slot - (slot > 5 ? 2 : 0.6));
+      m.rain.forEach((v, k) => {
+        if (!(v > 0)) return;
+        const h = v / top * H, w = Math.min(v, m.snow[k] ?? 0) / v * h, at = { x: L + k * slot + (slot - bw) / 2, width: bw };
+        if (h - w > 0.3) add('rect', { ...at, class: 'drop', y: foot - h + w, height: h - w });
+        if (w > 0.3) add('rect', { ...at, class: 'flake', y: foot - h, height: w });
+      });
+      return;
+    }
+    if (!m.values) return;
+    const px = (k) => (L + (k + 1) * slot).toFixed(1), y = (v) => (foot - 2 - (v - m.lo) / (m.hi - m.lo) * (H - 4)).toFixed(1);
+    if (m.level > m.lo && m.level < m.hi) add('line', { class: 'level', x1: L, x2: W - R, y1: y(m.level), y2: y(m.level) });
+    for (const ks of [...pieces(m.values, 0, m.split), ...pieces(m.values, m.split, n)]) {
+      const p = `M${ks.map((k) => `${px(k)},${y(m.values[k])}`).join('L')}`;
+      add('path', { class: `mini fill ${m.kind}`, d: `${p}V${foot}H${px(ks[0])}z` }); add('path', { class: `mini ${m.kind}`, d: p });
+    }
+  });
+}
+
 /** Pointer and keys. index(x): the hour at a place in the chart; show(k), hide(k); onpick(k): the tracking line goes to k; from: where the keys begin. */
 export function control(svg, { W, n, index, show, hide, onpick, from }) {
   let at = null, drag = null;
@@ -102,11 +132,11 @@ export function scale(least, name, ...values) {
   return least[name];
 }
 
-// d: {least (see scale), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], with melted snow, snow: [mm | null], the part of it that is snow, band ({lo, hi, end}: the range of the running total, null where there is none; from hour `end` on it is only carried on), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, now (ms), onpick(hour)}
+// d: {least (see scale), start (ms), split (hours before it are measured, not forecast), rain: [mm | null], with melted snow, snow: [mm | null], the part of it that is snow, band ({lo, hi, end}: the range of the running total, null where there is none; from hour `end` on it is only carried on), was (what had been forecast for the measured hours, or null), unit: {name, per (units in a mm), fmt}, minis (see drawMinis), more(k): [[value, label]...] for the box beside the pointer, now (ms), onpick(hour)}
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
-  const small = W < 480, T1 = 62, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, H = T2 + H2 + 28;
+  const small = W < 480, T1 = 62, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, minis = miniRows(d.minis, T2 + H2, small), rows = [[T1, H1], [T2, H2], ...minis], foot = rows.at(-1)[0] + rows.at(-1)[1], H = foot + 28;
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
   const u = d.unit, split = d.split || 0, total = running(d.rain, split), was = d.was, wasTotal = was && running(was, split);
   let s = 0; const snow = d.rain.map((r, k) => Math.min(r ?? 0, d.snow?.[k] ?? 0)), snowTotal = snow.map((x) => (s += x));
@@ -129,8 +159,8 @@ export function draw(svg, tip, d) {
   const y1 = panel(`Rain and snow each hour (${u.name})`, 16, T1, H1, Math.max(tall * u.per, 1 * u.per));
   const y2 = panel(`Running total (${u.name})`, T2 - 26, T2, H2, Math.max(sum * u.per, 2 * u.per));
 
-  const end = d.start + n * HOUR, rows = [[T1, H1], [T2, H2]];
-  timeAxis(add, { start: d.start, n, slot, x, W, rows });
+  const end = d.start + n * HOUR;
+  timeAxis(add, { start: d.start, n, slot, x, W, rows }); drawMinis(add, d.minis, minis, { L, R, W, n, slot });
 
   const gap = slot > 5 ? 2 : slot > 3 ? 1 : 0.4, bw = Math.min(24, slot - gap), bars = [];
   d.rain.forEach((r, k) => {
@@ -196,6 +226,7 @@ export function draw(svg, tip, d) {
   // The tracking line, shared by both charts
   const track = add('g', { class: 'track', visibility: 'hidden' });
   for (const [t, h] of [[T1, H1], [T2, H2]]) track.append(el('line', { x1: 0, x2: 0, y1: t - 6, y2: t + h }), el('path', { d: `M-5,${t - 8}h10l-5,7z` }));
+  for (const [t, h] of minis) track.append(el('line', { x1: 0, x2: 0, y1: t, y2: t + h }));
   const spot = track.appendChild(el('circle', { class: 'dot', r: 5 }));
   let lit = null;
   const mark = (k, c, on) => { for (const b of bars[k] || []) b.classList.toggle(c, on); };
@@ -209,7 +240,7 @@ export function draw(svg, tip, d) {
   };
 
   // Pointer and keyboard
-  const cross = add('line', { class: 'cross', y1: T1, y2: T2 + H2, visibility: 'hidden' });
+  const cross = add('line', { class: 'cross', y1: T1, y2: foot, visibility: 'hidden' });
   const dot = add('circle', { class: 'dot', r: 5, visibility: 'hidden' });
   const hide = (k) => { mark(k, 'on', false); tip.hidden = true; for (const e of [cross, dot]) e.setAttribute('visibility', 'hidden'); };
   const show = (k) => {
@@ -222,7 +253,7 @@ export function draw(svg, tip, d) {
     if (total[k] !== null && u.shows(snowTotal[k])) tip.append(line(`${u.fmt(snow[k])}, ${u.fmt(snowTotal[k])}`, 'of these as snow'));
     if (was && k < split && was[k] !== null) tip.append(line(u.fmt(was[k]), 'day-ahead forecast'), line(u.fmt(wasTotal[k]), 'forecast so far'));
     if (d.band && d.band.lo[k] !== null) tip.append(line(`${u.fmt(d.band.lo[k]).split(' ')[0]} to ${u.fmt(d.band.hi[k])}`, k < d.band.end ? 'range of the total' : 'range, carried on'));
-    putTip(tip, cx, W, T1 + 6);
+    tip.append(...d.more(k).map(([v, t]) => line(v, t))); putTip(tip, cx, W, T1 + 6);
   };
   control(svg, { W, n, index: (px) => Math.floor((px - L) / slot), show, hide, onpick: d.onpick, from: Math.max(0, Math.floor((d.now - d.start) / HOUR)) });
   return head;
