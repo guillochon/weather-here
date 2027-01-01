@@ -59,6 +59,13 @@ const status = (text, bad = false) => { $('status').textContent = text; $('statu
 const offer = (text) => { $('offer').hidden = !text; $('offer').firstElementChild.textContent = text || ''; };
 const when = (ms, extra = {}) => new Date(ms).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', ...extra });
 
+/** Which run of the forecast is on show, and when the next one should be here: long runs start every 6 hours, and are whole
+ * and published about 3 and a half hours later, give or take half an hour. */
+function runText(ran) {
+  const next = ran + 9.5 * HOUR, now = Date.now(), t = new Date(next), other = t.toDateString() !== new Date(now).toDateString();
+  return `Newest forecast: ${new Date(ran).toLocaleString(undefined, { weekday: 'short', hour: 'numeric' })} run, ${next > now ? `next one expected around ${t.toLocaleString(undefined, { ...(other ? { weekday: 'short' } : {}), hour: 'numeric', minute: '2-digit' })}` : 'next one due any time now'}.`;
+}
+
 function readPlace() {
   const lat = $('lat').valueAsNumber, lon = $('lon').valueAsNumber;
   const okLat = Math.abs(lat) <= 90, okLon = lon >= -180 && lon <= 360;
@@ -367,7 +374,7 @@ const ends = (v, from, to, sign) => { let b = from; for (let k = from; k < to; k
 
 function renderLayer() {
   const s = series(), a = axis(), { start, n, split } = a, u = MORE[layer][unit], now = Date.now(), wind = layer === 'wind', sky = layer === 'sky', rainUnit = UNITS[unit], ran = runTime(info.run), { was: had } = info[layer];
-  $('run').textContent = `Forecast started ${when(ran, { timeZoneName: 'short' })} (${new Date(ran).getUTCHours().toString().padStart(2, '0')} UTC). ${split ? `Past hours estimated from ${sky ? 'satellites and ' : ''}weather stations, up to ${when(start + split * HOUR)}.` : `The past ${WORDS[layer]} could not be loaded.`} Model point ${shown.point.km.toFixed(1)} km from here.`;
+  $('run').textContent = `${runText(ran)} ${split ? `Past hours estimated from ${sky ? 'satellites and ' : ''}weather stations, up to ${when(start + split * HOUR)}.` : `The past ${WORDS[layer]} could not be loaded.`} Model point ${shown.point.km.toFixed(1)} km from here.`;
   $('hour').max = n; $('hour').value = (hourAt === null ? nowHour() : Math.max(0, Math.min(n - 1, Math.round((hourAt - start) / HOUR)))) + 1; // the chosen time stays as it is, for the rain
   if (hourAt === null) hourAt = start + ($('hour').value - 1) * HOUR;
   const card = (k, ...text) => ['a', 'b', 'c'].forEach((c, q) => { $(c + k).textContent = text[q]; });
@@ -605,7 +612,7 @@ function render() {
   whereabouts();
   if (layer !== 'rain') { renderLayer(); return; }
   $('ths').hidden = $('th2').hidden = false; $('th4').hidden = true;
-  $('run').textContent = `Forecast started ${when(run.start, { timeZoneName: 'short' })} (${new Date(run.start).getUTCHours().toString().padStart(2, '0')} UTC). ${split ? `Rain measured up to ${when(start + split * HOUR)}.` : 'The measured rain could not be loaded.'} Model point ${point.km.toFixed(1)} km from here.`;
+  $('run').textContent = `${runText(run.start)} ${split ? `Rain measured up to ${when(start + split * HOUR)}.` : 'The measured rain could not be loaded.'} Model point ${point.km.toFixed(1)} km from here.`;
 
   const amount = (dd, mm) => { const s = document.createElement('small'); s.textContent = ` ${other.fmt(mm)}`; dd.replaceChildren(u.fmt(mm), s); };
   const white = (a, b) => { const x = sum(shown.snow.slice(a, b)); return u.shows(x) ? `${u.fmt(x)} of it as snow` : ''; };
