@@ -7,7 +7,9 @@ import { mkdir, writeFile, readFile, readdir, rm, appendFile } from 'node:fs/pro
 import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { decode } from '../site/lib/grib2.js';
-import { newestRun, rainMessage, runTime, runId, dayAhead, fresh, HOURS, MEMBERS, MEMBER_HOURS, pool } from '../site/lib/noaa.js';
+import { fromGrid, mapView } from '../site/lib/grid.js';
+import { LAYERS, STEPS, pack, windFrom } from '../site/lib/layers.js';
+import { newestRun, messages, rainMessage, runTime, runId, dayAhead, fresh, HOURS, MEMBERS, MEMBER_HOURS, pool } from '../site/lib/noaa.js';
 import { TILE, STEP, tilePath } from '../site/lib/tiles.js';
 import { measured, measuredSnow, mrmsUrl, MISSING, ALL, UNKNOWN } from './mrms.mjs';
 
@@ -202,6 +204,50 @@ if (obsEnd && gaps < PAST) {
   };
   if (!lost) await range1('wasRange', range(PAST).map((k) => { const d = dayAhead(obsEnd - (PAST - 1 - k) * HOUR); return [d.id, d.h]; }), was);
   if (first >= 1) await range1('range', range(Math.max(0, MEMBER_HOURS - first + 1)).map((k) => [run, first + k]), forecast.slice(first - 1));
+}
+
+// Temperature and wind. Their tiles are kept whole, not the downloads, which are 20 times those of the rain.
+const corners = range(Math.ceil(grid.ny / TILE)).flatMap((ty) => range(Math.ceil(grid.nx / TILE)).map((tx) => [tx, ty]));
+async function layer(name, fields, read) {
+  const folder = `${name}-${run}`, what = LAYERS[name], size = grid.nx * grid.ny;
+  const all = await keep(folder, async () => {
+    const slots = Array.from({ length: what.length * HOURS }, () => new Int16Array(size));
+    await pool(range(HOURS), 4, async (k) => {
+      const got = (await messages(run, k + 1, fields)).map((m) => decode(m));
+      if (got.some((d) => JSON.stringify(d.grid) !== JSON.stringify(grid))) throw new Error(`hour ${k + 1} has another grid`);
+      read(got.map((d) => d.values), what.map((_, q) => slots[q * HOURS + k]));
+    });
+    const out = new Array(corners.length);
+    await pool(corners.keys(), 8, async (q) => {
+      const [tx, ty] = corners[q], w = Math.min(TILE, grid.nx - tx * TILE), h = Math.min(TILE, grid.ny - ty * TILE);
+      const z = await zip(pack(slots.map((s) => { const t = new Int16Array(w * h); for (let j = 0; j < h; j++) { const a = (ty * TILE + j) * grid.nx + tx * TILE; t.set(s.subarray(a, a + w), j * w); } return t; }), w, h), { level: 9 });
+      const n = Buffer.alloc(4); n.writeUInt32LE(z.length); out[q] = Buffer.concat([n, z]);
+    });
+    return Buffer.concat(out);
+  });
+  await mkdir(new URL(`data/${folder}/`, site), { recursive: true });
+  let o = 0, big = 0;
+  for (const [tx, ty] of corners) { const n = all.readUInt32LE(o); await writeFile(new URL(tilePath(folder, tx, ty), site), all.subarray(o + 4, o += 4 + n)); big = Math.max(big, n); }
+  info[name] = { folder, run, hours: HOURS };
+  console.log(`${folder}: ${corners.length} tiles, ${(all.length / 1e6).toFixed(1)} MB, biggest ${(big / 1e3).toFixed(0)} kB`);
+}
+const sane = (x, lo, hi, what) => { if (!(x >= lo && x <= hi)) throw new Error(`Impossible ${what}, ${x}`); return x; };
+const east = { cos: null, sin: null }; // of every grid point, for the wind
+function turns() {
+  east.cos = new Float32Array(grid.nx * grid.ny); east.sin = new Float32Array(east.cos.length);
+  for (let j = 0, i = 0; j < grid.ny; j++) for (let x = 0; x < grid.nx; x++, i++) { const p = fromGrid(grid, x, j), m = mapView(grid, p.lat, p.lon, 1); east.cos[i] = m.cos; east.sin[i] = m.sin; }
+}
+// The page must not wait for these either.
+for (const [name, fields, read] of [
+  ['temperature', ['temperature'], ([t], [q]) => { for (let i = 0; i < t.length; i++) q[i] = Math.round(sane(t[i] - 273.15, -90, 70, 'temperature') / STEPS.temperature); }],
+  ['wind', ['gust', 'u', 'v'], ([g, u, v], [gust, speed, from]) => {
+    if (!east.sin) turns();
+    for (let i = 0; i < g.length; i++) {
+      speed[i] = Math.round(sane(Math.hypot(u[i], v[i]), 0, 120, 'wind') / STEPS.speed); from[i] = windFrom(u[i], v[i], east.cos[i], east.sin[i]);
+      gust[i] = Math.max(speed[i], Math.round(sane(g[i], 0, 150, 'gust') / STEPS.gust)); // at 3 points in 10,000 the model's gust is a little less than its wind
+    }
+  }]]) {
+  try { await layer(name, fields, read); } catch (e) { console.warn(`::warning::${name}: ${e.message}`); }
 }
 for (const f of await readdir(cache)) if (!used.has(f)) await rm(new URL(f, cache));
 await writeFile(new URL('data/latest.json', site), JSON.stringify(info));

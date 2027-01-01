@@ -1,0 +1,83 @@
+// Temperature and wind: small tiles made by scripts/build-tiles.mjs, read only when one of the two is on show.
+// A tile is gzip of whole steps. For each slot (an hour of one quantity) first its first number, 16 bits with sign, little-endian;
+// then, slot after slot, for each row (south to north) and column the difference from the point to the west, or at the
+// start of a row from the point to the south, as 8 bits with sign. That takes half the room of the numbers themselves.
+import { TILE, tileOf, tilePath } from './tiles.js';
+
+// What each layer holds, slot after slot: all hours of the first quantity, then all of the second...
+export const LAYERS = { temperature: ['temperature'], wind: ['gust', 'speed', 'from'] };
+// The size of a step: degrees C; m/s; m/s; sixteenths of a turn (where the wind comes from, clockwise from north)
+export const STEPS = { temperature: 0.25, gust: 0.5, speed: 0.5, from: 1 };
+
+export function pack(slots, w, h) {
+  const size = w * h, out = new Uint8Array(slots.length * (2 + size)), view = new DataView(out.buffer);
+  slots.forEach((v, k) => {
+    view.setInt16(2 * k, v[0], true);
+    for (let i = 1, o = 2 * slots.length + k * size; i < size; i++) {
+      const d = v[i] - v[i % w ? i - 1 : i - w];
+      if (d < -128 || d > 127) throw new Error(`A step of ${d} between neighbours does not fit`);
+      view.setInt8(o + i, d);
+    }
+  });
+  return out;
+}
+/** -> Int16Array, slot after slot */
+export function unpack(buffer, slots, w, h) {
+  const size = w * h; if (buffer.byteLength !== slots * (2 + size)) throw new Error('The tile has the wrong size');
+  const view = new DataView(buffer), d = new Int8Array(buffer, 2 * slots), out = new Int16Array(slots * size);
+  for (let k = 0; k < slots; k++) {
+    const o = k * size; out[o] = view.getInt16(2 * k, true);
+    for (let i = 1; i < size; i++) out[o + i] = out[o + (i % w ? i - 1 : i - w)] + d[o + i];
+  }
+  return out;
+}
+
+/** Where a wind along the rows (u) and columns (v) of the grid comes from: 0 (north) to 15, clockwise. cos, sin: how far east is turned from the rows (see mapView). */
+export const windFrom = (u, v, cos, sin) => (Math.round(Math.atan2(-u * cos - v * sin, u * sin - v * cos) / Math.PI * 8) + 16) % 16;
+
+const kept = new Map(); // tiles of this visit: a promise, with the tile in it once it is there
+function tile(grid, set, name, tx, ty, then) {
+  const path = tilePath(set.folder, tx, ty); let p = kept.get(path);
+  if (p) { kept.delete(path); kept.set(path, p); } // the one used last goes last
+  else {
+    const t = tileOf(grid, { i: tx * TILE, j: ty * TILE });
+    p = (async () => {
+      const r = await fetch(path);
+      if (!r.ok) throw Object.assign(new Error(`The prepared forecast is not there (${r.status})`), { status: r.status });
+      const b = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      return { ...t, v: unpack(b, LAYERS[name].length * set.hours, t.w, t.h), ends: new Map() };
+    })();
+    p.then((x) => { p.tile = x; }, () => {});
+    kept.set(path, p); p.catch(() => kept.delete(path)); // so that it can be tried again
+    if (kept.size > 48) kept.delete(kept.keys().next().value); // about 60 MB
+    p.then(() => then(null), then);
+  }
+  return p.tile;
+}
+
+/** One quantity at a grid point, hour by hour, or null while its tile is on the way; then(error or null) is called when it has come. */
+export function seriesNow(grid, set, name, what, p, then) {
+  const t = tileOf(grid, p), x = tile(grid, set, name, t.tx, t.ty, then); if (!x) return null;
+  const size = x.w * x.h, o = LAYERS[name].indexOf(what) * set.hours;
+  return Array.from({ length: set.hours }, (_, k) => x.v[(o + k) * size + t.offset] * STEPS[what]);
+}
+
+/** One quantity in a box of grid points, rows south to north; NaN where its tile is still on the way. how: 'hour' (a), or 'max' or 'min' from hour a to the last. */
+export function fieldNow(grid, set, name, what, how, a, { i0, j0, w, h }, then) {
+  const values = new Float32Array(w * h).fill(NaN), n = LAYERS[name].indexOf(what) * set.hours, step = STEPS[what]; let whole = true;
+  for (let ty = Math.floor(j0 / TILE); ty * TILE < j0 + h; ty++) for (let tx = Math.floor(i0 / TILE); tx * TILE < i0 + w; tx++) {
+    const t = tile(grid, set, name, tx, ty, then); if (!t) { whole = false; continue; }
+    const size = t.w * t.h; let v, o = 0;
+    if (how === 'hour') { v = t.v; o = (n + a) * size; } else {
+      const key = `${what} ${how} ${a}`; v = t.ends.get(key);
+      if (!v) {
+        v = t.v.slice((n + a) * size, (n + a + 1) * size); const most = how === 'max';
+        for (let k = n + a + 1; k < n + set.hours; k++) for (let i = 0, q = k * size; i < size; i++, q++) if (most ? t.v[q] > v[i] : t.v[q] < v[i]) v[i] = t.v[q];
+        t.ends.set(key, v);
+      }
+    }
+    const x0 = Math.max(i0, tx * TILE), x1 = Math.min(i0 + w, tx * TILE + t.w), y0 = Math.max(j0, ty * TILE), y1 = Math.min(j0 + h, ty * TILE + t.h);
+    for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) values[(j - j0) * w + i - i0] = v[o + (j - ty * TILE) * t.w + i - tx * TILE] * step;
+  }
+  return { values, whole };
+}

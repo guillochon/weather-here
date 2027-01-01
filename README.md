@@ -10,7 +10,7 @@ This is not an official forecast. It is one model's raw output. For forecasts an
 
 NOAA publishes each RRFS run in an open bucket, `noaa-rrfs-ops-pds`. The runs of 00, 06, 12 and 18 UTC reach 84 hours and are whole about 2 h 45 min to 3 h 45 min after they start. The runs of 03, 09, 15 and 21 UTC stop at 18 hours, so this page does not use them.
 
-A GitHub Action ([publish.yml](.github/workflows/publish.yml)) looks about twice an hour for a new whole run or a newly measured hour. GitHub starts scheduled workflows late and skips many, so each run starts the next one after a wait of 30 minutes (the wait timer of the environment `next-update`, which keeps no machine busy); the schedule is only there to start that chain again if it breaks. It reads only the hourly rain and snow from each forecast file (byte ranges taken from the `.idx`), decodes it, cuts the map into 792 tiles of 50 x 50 points, and deploys them with the page. Downloads are kept in the Action's cache, so each hour is normally read once or twice. The tiles are never committed, so the repository does not grow.
+A GitHub Action ([publish.yml](.github/workflows/publish.yml)) looks about twice an hour for a new whole run or a newly measured hour. GitHub starts scheduled workflows late and skips many, so each run starts the next one after a wait of 30 minutes (the wait timer of the environment `next-update`, which keeps no machine busy); the schedule is only there to start that chain again if it breaks. It reads only the fields it needs from each forecast file (byte ranges taken from the `.idx`), decodes it, cuts the map into 792 tiles of 50 x 50 points, and deploys them with the page. Downloads are kept in the Action's cache, so each hour is normally read once or twice. The tiles are never committed, so the repository does not grow.
 
 The measured rain is MRMS `MultiSensor_QPE_01H`, from the open bucket `noaa-mrms-pds`: hourly amounts on a 0.01 degree grid. Pass 2, with more gauges, is out about an hour after the hour ends; until then the newest hour is from pass 1, out after 15 minutes. `scripts/mrms.mjs` reads the files and takes the mean of the 3 x 3 cells around each forecast point, about 3 km, so that both kinds of rain are on the same grid and go into the same kind of tiles. On the page, measured rain is used up to the newest measured hour and the forecast after it, and the running total carries on from one to the other. If the measured rain cannot be had, the forecast is shown alone.
 
@@ -34,6 +34,8 @@ The price is that the page depends on the schedule. If a newer whole run is due 
 
 The map shows the rain within about 75 km (150 km when zoomed out), for the past three days, for what is still to come, for each hour, or adding up, drawn from the same tiles. The play button steps through the hours, and one tracking line moves through both charts with the map. Clicking or dragging on a chart moves the line there. Dragging the map moves the place, and the charts follow from the tiles already loaded; the wheel or a pinch zooms, and scrolling sideways moves the map.
 
+The switch at the top changes the page from rain to temperature or wind. Both come from the same files of the main forecast: the air at 2 m (`TMP`), the wind at 10 m (`UGRD`, `VGRD`) and the gusts (`GUST`), at each full hour. They are forecasts only, also for the hours since the run started, and have no range. The wind in the files is along the rows and columns of the grid; `scripts/build-tiles.mjs` turns it to true north. Temperature is kept in steps of 0.25 °C, wind and gusts in steps of 0.5 m/s, and the direction in sixteenths of a turn. These fields are far less smooth than rain: about 500 MB are read for each run, and the finished tiles (45 MB and 110 MB) are kept in the Action's cache instead of the downloads. The browser loads them only when one of the two is chosen, about 60 kB and 140 kB for a tile. If they cannot be made, the rain is published without them and the switch does not offer them.
+
 Roads, coasts, borders and towns are in `site/base/`, cut into the same tiles, so no map service is used. `scripts/build-basemap.mjs` makes them from the US Census Bureau's TIGER/Line primary and secondary roads (2024) and county boundaries (2023), and from [Natural Earth](https://www.naturalearthdata.com/) for Canada, Mexico and the lakes; these are in the public domain. The coastline is from [OpenStreetMap](https://www.openstreetmap.org/copyright), prepared by [osmdata.openstreetmap.de](https://osmdata.openstreetmap.de/), because the Census outlines treat bays such as San Diego Bay as land. It is simplified, without piers and narrow slips, and stays under the [ODbL](https://opendatacommons.org/licenses/odbl/). Towns are from [GeoNames](https://www.geonames.org/) (CC BY 4.0).
 
 The address field uses [Photon](https://photon.komoot.io/), a free service by komoot built on [OpenStreetMap](https://www.openstreetmap.org/copyright) data. It allows fair use without a key. A house number it does not know gives the street instead, which is close enough for a 3 km grid.
@@ -42,7 +44,7 @@ The address field uses [Photon](https://photon.komoot.io/), a free service by ko
 
 The browser is asked for a location only when the crosshair button is pressed. The position stays in the browser and is not stored. The page requests the few tiles around the place from GitHub Pages, so that server can tell roughly where was looked at, to within some tens of kilometers. Reading directly from NOAA does not tell NOAA the place. Text typed into the address field goes to Photon, in Germany, while it is typed; the page sends nothing else there, not even the current place.
 
-An address or coordinates that are entered, or a place the map is dragged to, go into the page's link after the `#`, such as `#32.72,-117.16`, so that a place can be bookmarked. Browsers do not send that part to a server. A position from the device goes there only if Show is pressed afterwards, even if the map is dragged from it.
+`&temperature` or `&wind` at the end of the link opens the page with that on show. An address or coordinates that are entered, or a place the map is dragged to, go into the page's link after the `#`, such as `#32.72,-117.16`, so that a place can be bookmarked. Browsers do not send that part to a server. A position from the device goes there only if Show is pressed afterwards, even if the map is dragged from it.
 
 ## Accuracy
 
@@ -54,6 +56,7 @@ An address or coordinates that are entered, or a place the map is dragged to, go
 - `scripts/compare_was.py` checks the day-ahead forecasts against eccodes in the same way, including that each is for the right hour.
 - `scripts/compare_range.py` checks the ranges against eccodes at seven places, for every hour.
 - `scripts/compare_snow.py` checks the snow against eccodes at every point of the map, for some hours of each kind. That shows it is worked out as described, not that the split of the measured rain is right.
+- `scripts/compare_more.py` checks temperature, wind and gusts against eccodes at every point of the map for four hours. It works out true north from the latitudes and longitudes eccodes gives, not from the page's own projection.
 - MRMS is an estimate. It is less sure where mountains block the radars, and the far corners of the map are out of reach (gray).
 - The amounts include melted snow, and the range of six forecasts is of rain and snow together.
 
@@ -61,12 +64,13 @@ An address or coordinates that are entered, or a place the map is dragged to, go
 
 ```
 npm test
-npm run tiles                       # downloads about 160 MB the first time, writes site/data/
+npm run tiles                       # downloads about 700 MB the first time, writes site/data/
 python -m http.server -d site 8000
 python scripts/compare.py           # needs: pip install eccodes numpy
 python scripts/compare_past.py
 python scripts/compare_was.py
 python scripts/compare_snow.py
+python scripts/compare_more.py
 python scripts/compare_range.py        # uses what npm run tiles left in cache/
 ```
 

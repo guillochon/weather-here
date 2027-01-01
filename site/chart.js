@@ -2,7 +2,7 @@
 // Snow is counted as the water it melts to, so that rain and snow add up.
 const NS = 'http://www.w3.org/2000/svg';
 const HOUR = 3600e3;
-const el = (tag, attrs = {}, text) => {
+export const el = (tag, attrs = {}, text) => {
   const e = document.createElementNS(NS, tag);
   for (const k in attrs) e.setAttribute(k, attrs[k]);
   if (text !== undefined) e.textContent = text;
@@ -14,6 +14,69 @@ export function ticks(max, n = 4) {
   const raw = max / n, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw - 1e-12);
   const out = [];
   for (let k = 0; ; k++) { out.push(+(k * step).toPrecision(6)); if (k * step >= max - 1e-9) return out; }
+}
+
+/** Days, and every sixth hour, in the time of the device: lines through the charts, hours above and days below.
+ * rows: [[top, height]...] of the charts; x(ms): where a time is. */
+export function timeAxis(add, { start, n, slot, x, W, rows }) {
+  const end = start + n * HOUR, a = new Date(start), names = hourLabels(6 * slot), T = rows[0][0], foot = rows.at(-1)[0] + rows.at(-1)[1];
+  const day = (k) => new Date(a.getFullYear(), a.getMonth(), a.getDate() + k);
+  for (let k = 0; +day(k) <= end; k++) {
+    const m = day(k);
+    for (const h of [0, 6, 12, 18]) {
+      const t = new Date(m.getFullYear(), m.getMonth(), m.getDate(), h), tx = x(+t), name = names(t);
+      if (+t < start || +t > end) continue;
+      add('line', { x1: tx, x2: tx, y1: T - 6, y2: T, class: 'axis' });
+      if (+t > start && +t < end) for (const [top, tall] of rows) add('line', { x1: tx, x2: tx, y1: top, y2: top + tall + (!h && top + tall === foot ? 6 : 0), class: h ? 'hour' : 'day' });
+      if (name && tx + name.length * 3.5 <= W) add('text', { x: tx, y: T - 11, 'text-anchor': 'middle' }, name);
+    }
+    if (+m >= end) break;
+    const x0 = x(Math.max(+m, start)), x1 = x(Math.min(+day(k + 1), end));
+    const long = m.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), short = m.toLocaleDateString(undefined, { weekday: 'short' });
+    const text = x1 - x0 > long.length * 7 + 6 ? long : x1 - x0 > 32 ? short : '';
+    if (text) add('text', { x: (x0 + x1) / 2, y: foot + 20, 'text-anchor': 'middle' }, text);
+  }
+}
+/** The line at the present time. */
+export function nowLine(add, x, W, L, rows) {
+  const anchor = x > W - 60 ? 'end' : x < L + 20 ? 'start' : 'middle';
+  for (const [t, h] of rows) add('line', { class: 'now', x1: x, x2: x, y1: t - 4, y2: t + h });
+  add('text', { class: 'nowtext', x, y: rows[0][0] - 27, 'text-anchor': anchor }, 'Now');
+}
+
+/** Pointer and keys. index(x): the hour at a place in the chart; show(k), hide(k); onpick(k): the tracking line goes to k; from: where the keys begin. */
+export function control(svg, { W, n, index, show, hide, onpick, from }) {
+  let at = null, drag = null;
+  const off = () => { if (at !== null) hide(at); at = null; };
+  const on = (k) => { off(); at = Math.max(0, Math.min(n - 1, k)); show(at); };
+  const move = (e) => { const b = svg.getBoundingClientRect(); on(index((e.clientX - b.left) * W / b.width)); };
+  // Press and drag moves the tracking line. A finger must first go sideways, as it may be scrolling the page.
+  svg.onpointerdown = (e) => {
+    move(e); if (e.button) return;
+    drag = { x: e.clientX, on: e.pointerType === 'mouse' }; svg.setPointerCapture(e.pointerId);
+    if (drag.on) onpick(at);
+  };
+  svg.onpointermove = (e) => {
+    const was = at; move(e); if (!drag) return;
+    if (!drag.on && Math.abs(e.clientX - drag.x) > 5) drag.on = true; else if (!drag.on || at === was) return;
+    onpick(at);
+  };
+  svg.onpointerup = () => { if (drag && !drag.on) onpick(at); drag = null; }; // a tap
+  svg.onpointercancel = () => { drag = null; off(); };
+  svg.onpointerleave = (e) => { if (e.pointerType === 'mouse') off(); };
+  svg.onblur = off;
+  svg.onkeydown = (e) => {
+    const k = at ?? from, to = { ArrowRight: at === null ? k : k + 1, ArrowLeft: at === null ? k : k - 1, Home: 0, End: n - 1 }[e.key];
+    if (e.key === 'Escape') off();
+    if (e.key === 'Enter' && at !== null) onpick(at);
+    if (to !== undefined) { e.preventDefault(); on(to); }
+  };
+}
+/** A line of the box beside the pointer. */
+export const tipLine = (value, label) => { const p = document.createElement('div'), b = document.createElement('b'); b.textContent = value; p.append(b, ` ${label}`); return p; };
+export function putTip(tip, x, W, top) {
+  tip.hidden = false; const tw = tip.offsetWidth, left = x + 12 + tw > W ? x - 12 - tw : x + 12;
+  tip.style.transform = `translate(${Math.max(0, left)}px, ${top}px)`;
 }
 
 /** Running total: the measured hours (before `split`), carried on by the forecast.
@@ -66,28 +129,8 @@ export function draw(svg, tip, d) {
   const y1 = panel(`Rain and snow each hour (${u.name})`, 16, T1, H1, Math.max(tall * u.per, 1 * u.per));
   const y2 = panel(`Running total (${u.name})`, T2 - 26, T2, H2, Math.max(sum * u.per, 2 * u.per));
 
-  // Days, and every sixth hour, in the time of the device
-  const end = d.start + n * HOUR, a = new Date(d.start), names = hourLabels(6 * slot);
-  for (let k = 0; ; k++) {
-    const m = new Date(a.getFullYear(), a.getMonth(), a.getDate() + k);
-    if (+m > end) break;
-    for (const h of [0, 6, 12, 18]) {
-      const t = new Date(m.getFullYear(), m.getMonth(), m.getDate(), h), tx = x(+t), name = names(t);
-      if (+t < d.start || +t > end) continue;
-      add('line', { x1: tx, x2: tx, y1: T1 - 6, y2: T1, class: 'axis' });
-      if (h && +t > d.start && +t < end) for (const [top, tall] of [[T1, H1], [T2, H2]]) add('line', { x1: tx, x2: tx, y1: top, y2: top + tall, class: 'hour' });
-      if (name && tx + name.length * 3.5 <= W) add('text', { x: tx, y: T1 - 11, 'text-anchor': 'middle' }, name);
-    }
-  }
-  for (let k = 0; ; k++) {
-    const m = +new Date(a.getFullYear(), a.getMonth(), a.getDate() + k), next = +new Date(a.getFullYear(), a.getMonth(), a.getDate() + k + 1);
-    if (m >= end) break;
-    if (m > d.start) for (const [t, h] of [[T1, H1], [T2, H2]]) add('line', { x1: x(m), x2: x(m), y1: t, y2: t + h + (t === T2 ? 6 : 0), class: 'day' });
-    const x0 = x(Math.max(m, d.start)), x1 = x(Math.min(next, end));
-    const day = new Date(m), long = day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), short = day.toLocaleDateString(undefined, { weekday: 'short' });
-    const text = x1 - x0 > long.length * 7 + 6 ? long : x1 - x0 > 32 ? short : '';
-    if (text) add('text', { x: (x0 + x1) / 2, y: T2 + H2 + 20, 'text-anchor': 'middle' }, text);
-  }
+  const end = d.start + n * HOUR, rows = [[T1, H1], [T2, H2]];
+  timeAxis(add, { start: d.start, n, slot, x, W, rows });
 
   const gap = slot > 5 ? 2 : slot > 3 ? 1 : 0.4, bw = Math.min(24, slot - gap), bars = [];
   d.rain.forEach((r, k) => {
@@ -148,11 +191,7 @@ export function draw(svg, tip, d) {
   if (pair.length === 2 && pair[0].y - pair[1].y < 32) { pair[0].y = pair[1].y; pair[1].y -= 14; }
   for (const l of labels) add('text', { class: 'value', x: l.x, y: l.y, 'text-anchor': 'end' }, l.text);
 
-  if (d.now > d.start && d.now < end) {
-    const nx = x(d.now), anchor = nx > W - 60 ? 'end' : nx < L + 20 ? 'start' : 'middle';
-    for (const [t, h] of [[T1, H1], [T2, H2]]) add('line', { class: 'now', x1: nx, x2: nx, y1: t - 4, y2: t + h });
-    add('text', { class: 'nowtext', x: nx, y: T1 - 27, 'text-anchor': anchor }, 'Now');
-  }
+  if (d.now > d.start && d.now < end) nowLine(add, x(d.now), W, L, rows);
 
   // The tracking line, shared by both charts
   const track = add('g', { class: 'track', visibility: 'hidden' });
@@ -172,47 +211,20 @@ export function draw(svg, tip, d) {
   // Pointer and keyboard
   const cross = add('line', { class: 'cross', y1: T1, y2: T2 + H2, visibility: 'hidden' });
   const dot = add('circle', { class: 'dot', r: 5, visibility: 'hidden' });
-  let at = null;
-  const hide = () => { if (at !== null) mark(at, 'on', false); at = null; tip.hidden = true; for (const e of [cross, dot]) e.setAttribute('visibility', 'hidden'); };
+  const hide = (k) => { mark(k, 'on', false); tip.hidden = true; for (const e of [cross, dot]) e.setAttribute('visibility', 'hidden'); };
   const show = (k) => {
-    hide(); at = k = Math.max(0, Math.min(n - 1, k)); mark(k, 'on', true);
-    const cx = L + (k + 0.5) * slot;
+    mark(k, 'on', true);
+    const cx = L + (k + 0.5) * slot, line = tipLine;
     cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
     if (total[k] !== null) { dot.setAttribute('cx', L + (k + 1) * slot); dot.setAttribute('cy', y2(total[k] * u.per)); dot.setAttribute('visibility', 'visible'); }
-    const line = (value, label) => { const p = document.createElement('div'), b = document.createElement('b'); b.textContent = value; p.append(b, ` ${label}`); return p; };
     const head = document.createElement('div'); head.textContent = hourName(d.start, k);
     tip.replaceChildren(head, line(d.rain[k] === null ? 'missing' : u.fmt(d.rain[k]), k < split ? 'measured this hour' : 'forecast this hour'), line(total[k] === null ? '–' : u.fmt(total[k]), k < split ? 'fell so far' : 'total by then'));
     if (total[k] !== null && u.shows(snowTotal[k])) tip.append(line(`${u.fmt(snow[k])}, ${u.fmt(snowTotal[k])}`, 'of these as snow'));
     if (was && k < split && was[k] !== null) tip.append(line(u.fmt(was[k]), 'day-ahead forecast'), line(u.fmt(wasTotal[k]), 'forecast so far'));
     if (d.band && d.band.lo[k] !== null) tip.append(line(`${u.fmt(d.band.lo[k]).split(' ')[0]} to ${u.fmt(d.band.hi[k])}`, k < d.band.end ? 'range of the total' : 'range, carried on'));
-    tip.hidden = false;
-    const tw = tip.offsetWidth, left = cx + 12 + tw > W ? cx - 12 - tw : cx + 12;
-    tip.style.transform = `translate(${Math.max(0, left)}px, ${T1 + 6}px)`;
+    putTip(tip, cx, W, T1 + 6);
   };
-  const move = (e) => { const b = svg.getBoundingClientRect(); show(Math.floor(((e.clientX - b.left) * W / b.width - L) / slot)); };
-  // Press and drag moves the tracking line. A finger must first go sideways, as it may be scrolling the page.
-  let drag = null;
-  svg.onpointerdown = (e) => {
-    move(e); if (e.button) return;
-    drag = { x: e.clientX, on: e.pointerType === 'mouse' }; svg.setPointerCapture(e.pointerId);
-    if (drag.on) d.onpick(at);
-  };
-  svg.onpointermove = (e) => {
-    const was = at; move(e); if (!drag) return;
-    if (!drag.on && Math.abs(e.clientX - drag.x) > 5) drag.on = true; else if (!drag.on || at === was) return;
-    d.onpick(at);
-  };
-  svg.onpointerup = () => { if (drag && !drag.on) d.onpick(at); drag = null; }; // a tap
-  svg.onpointercancel = () => { drag = null; hide(); };
-  svg.onpointerleave = (e) => { if (e.pointerType === 'mouse') hide(); };
-  svg.onblur = hide;
-  svg.onkeydown = (e) => {
-    const from = at ?? Math.max(0, Math.floor((d.now - d.start) / HOUR));
-    const to = { ArrowRight: at === null ? from : from + 1, ArrowLeft: at === null ? from : from - 1, Home: 0, End: n - 1 }[e.key];
-    if (e.key === 'Escape') hide();
-    if (e.key === 'Enter' && at !== null) d.onpick(at);
-    if (to !== undefined) { e.preventDefault(); show(to); }
-  };
+  control(svg, { W, n, index: (px) => Math.floor((px - L) / slot), show, hide, onpick: d.onpick, from: Math.max(0, Math.floor((d.now - d.start) / HOUR)) });
   return head;
 }
 

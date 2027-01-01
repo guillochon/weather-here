@@ -62,11 +62,15 @@ export async function newestRun(now = Date.now(), after = '') {
   return null;
 }
 
-// What is read: rain with melted snow; the snow of it, as water; the air temperature at the end of the hour.
+// What is read: rain with melted snow; the snow of it, as water; the air temperature, gusts and wind at the end of the hour,
+// the wind along the rows (u) and columns (v) of the grid.
 const FIELDS = {
   rain: (h) => ['APCP', 'surface', `${h - 1}-${h} hour acc fcst`],
   snow: (h) => ['TSNOWP', 'surface', `${h - 1}-${h} hour acc fcst`],
   temperature: (h) => ['TMP', '2 m above ground', `${h} hour fcst`],
+  gust: (h) => ['GUST', 'surface', `${h} hour fcst`],
+  u: (h) => ['UGRD', '10 m above ground', `${h} hour fcst`],
+  v: (h) => ['VGRD', '10 m above ground', `${h} hour fcst`],
 };
 /** The byte range of a field of hour h (h-1 to h) in an .idx file. */
 export function rainRange(idx, h, field = 'rain') {
@@ -77,15 +81,22 @@ export function rainRange(idx, h, field = 'rain') {
   return { start, end: next ? +next[1] - 1 : '' };
 }
 
-/** The GRIB2 message with the rain of hour h, or another field. */
-export async function rainMessage(id, h, member = 0, field = 'rain') {
+/** The GRIB2 messages with some fields of hour h. */
+export async function messages(id, h, fields, member = 0) {
   const url = fileUrl(id, h, member), i = await get(url + '.idx');
   if (!i.ok) throw new Error(`Hour ${h} is not there`);
-  const { start, end } = rainRange(await i.text(), h, field);
-  const r = await get(url, { headers: { Range: `bytes=${start}-${end}` } });
-  if (r.status !== 206) throw new Error(`Hour ${h}: no byte range (${r.status})`);
-  return new Uint8Array(await r.arrayBuffer());
+  const idx = await i.text();
+  return Promise.all(fields.map(async (field) => {
+    const { start, end } = rainRange(idx, h, field);
+    for (let k = 1; ; k++) {
+      const r = await get(url, { headers: { Range: `bytes=${start}-${end}` } });
+      if (r.status !== 206) throw new Error(`Hour ${h}: no byte range (${r.status})`);
+      try { return new Uint8Array(await r.arrayBuffer()); } catch (e) { if (k >= 3) throw e; } // broken off on the way
+    }
+  }));
 }
+/** The GRIB2 message with the rain of hour h, or another field. */
+export const rainMessage = async (id, h, member = 0, field = 'rain') => (await messages(id, h, [field], member))[0];
 
 /** Run fn over items, a few at a time. */
 export async function pool(items, size, fn) {

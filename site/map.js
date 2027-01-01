@@ -16,6 +16,30 @@ const SNOW = { light: '#5a1fae', dark: '#b266ff' }, COVER = [0.28, 0.42, 0.55, 0
 const rgb = (c) => { const h = c.length === 4 ? [...c.slice(1)].map((x) => x + x).join('') : c.slice(1); return [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16)); };
 /** The color `over` laid on `under`, as one solid color: see-through squares would show seams. */
 export function laid(under, over, cover) { const a = rgb(under), b = rgb(over); return `rgb(${a.map((x, k) => Math.round(x + (b[k] - x) * cover)).join(' ')})`; }
+// Temperature, in degrees C: two hues that meet at freezing, in a gray close to the background.
+const WARMTH = {
+  light: [[-30, '#4a1d8c'], [-18, '#3b4cc0'], [-8, '#5b93e0'], [-1, '#cfe0ee'], [1, '#ebe8e1'], [8, '#f5cf86'], [16, '#f0a04b'], [24, '#e0662f'], [32, '#b8301f'], [42, '#6b0f1e']],
+  dark: [[-30, '#c9b0ff'], [-18, '#8f9bff'], [-8, '#4d83d6'], [-1, '#34506e'], [1, '#4a4844'], [8, '#8a6420'], [16, '#b9701f'], [24, '#e0662f'], [32, '#ff8a63'], [42, '#ffd0b8']],
+};
+/** The color of a temperature, in steps of half a degree. */
+export function warmth(c, dark) {
+  const a = WARMTH[dark ? 'dark' : 'light'], t = Math.max(a[0][0], Math.min(a.at(-1)[0], Math.round(c * 2) / 2)), k = Math.max(1, a.findIndex(([x]) => x >= t));
+  return laid(a[k - 1][1], a[k][1], (t - a[k - 1][0]) / (a[k][0] - a[k - 1][0]));
+}
+const TEAL = ['#d3f0ec', '#a5ddd6', '#70c4bb', '#3ba69d', '#1d857e', '#0f655f', '#084641'];
+const LAYER = {
+  temperature: {
+    title: 'Temperature', road: ['#ffffff', '#5d5d5d'], darkRoad: ['#c9c9c9', '#191919'],
+    marks: { in: [0, 15, 30, 45, 60, 75, 90, 105], mm: [-20, -10, 0, 10, 20, 30, 40] }, unit: { in: '°F', mm: '°C' },
+    shade: (dark) => { const kept = new Map(); return (v) => kept.get(v) ?? kept.set(v, warmth(v, dark)).get(v); },
+    cells: (marks, dark, unit) => { const c = (v) => warmth(unit === 'in' ? (v - 32) / 1.8 : v, dark), w = marks[1] - marks[0]; return marks.map((m) => `linear-gradient(90deg, ${[0, 1, 2, 3].map((q) => c(m + q * w / 3)).join(', ')})`); },
+  },
+  wind: {
+    title: 'Speed', marks: { in: [5, 10, 15, 25, 35, 50, 70], mm: [10, 20, 30, 40, 60, 80, 110] }, unit: { in: 'mph', mm: 'km/h' },
+    shade: (dark, unit, marks) => { const r = dark ? [...TEAL].reverse() : TEAL, per = unit === 'in' ? 2.23694 : 3.6; return (v) => { let k = -1; while (k < marks.length - 1 && v * per >= marks[k + 1]) k++; return k < 0 ? null : r[k]; }; },
+    cells: (marks, dark) => (dark ? [...TEAL].reverse() : TEAL),
+  },
+};
 const LINES = ['county', 'state', 'minor', 'main', 'coast', 'country'];
 
 const VERSION = new URL(import.meta.url).search; // ?v=... on the published page, see scripts/stamp.mjs
@@ -67,7 +91,7 @@ function overlay(d, g, colors, dark) {
   const flat = () => c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const at = (i, j) => [m + s * ((i - x) * cos + (j - y) * sin), m + s * ((i - x) * sin - (j - y) * cos)];
   c.lineJoin = c.lineCap = 'round'; g.turn(c, m);
-  const road = dark ? '#d28e05' : '#f2a600', edge = dark ? '#191919' : '#5a3d00';
+  const [road, edge] = colors.road;
   const far = half > 35, zoom = far ? 0.6 : wide ? 1 : half > 8 ? 1.5 : 2.1;
   // [layer, width, color, casing width, casing color, opacity]
   for (const [k, w, col, cw, cc, a] of [
@@ -119,6 +143,20 @@ function overlay(d, g, colors, dark) {
   chosen = { s, towns: named, refs: numbered };
 }
 
+/** Arrows that show where the wind blows to, at the same grid points wherever the map is moved. from: as `values` of the map, 0 to 15. */
+function arrows(c, d, g, { surface, ink }) {
+  const { s, m, dpr } = g, { x, y, cos, sin, box } = d.view, every = [2, 3, 4, 6, 8, 12, 16].find((k) => k * s >= 40) ?? 24;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0); c.lineCap = c.lineJoin = 'round'; c.beginPath();
+  for (let j = Math.ceil(box.j0 / every) * every; j < box.j0 + box.h; j += every) for (let i = Math.ceil(box.i0 / every) * every; i < box.i0 + box.w; i += every) {
+    const f = d.from[(j - box.j0) * box.w + i - box.i0]; if (!(f >= 0)) continue;
+    const px = m + s * ((i - x) * cos + (j - y) * sin), py = m + s * ((i - x) * sin - (j - y) * cos), a = (f / 8 + 1) * Math.PI, e = Math.sin(a), n = -Math.cos(a); // e, n: along the arrow, right and down
+    const at = (along, side) => [px + along * e - side * n, py + along * n + side * e];
+    c.moveTo(...at(-8, 0)); c.lineTo(...at(8, 0)); c.moveTo(...at(3, -4)); c.lineTo(...at(8, 0)); c.lineTo(...at(3, 4));
+  }
+  for (const [w, col, a] of [[3.5, surface, 0.55], [1.5, ink, 0.85]]) { c.globalAlpha = a; c.lineWidth = w; c.strokeStyle = col; c.stroke(); }
+  c.globalAlpha = 1;
+}
+
 /** The mark in the middle and the scale. */
 function marks(c, d, g, { surface, ink, ink2 }) {
   const { size, m, s, dpr } = g; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.lineCap = 'round'; c.lineJoin = 'round';
@@ -130,11 +168,13 @@ function marks(c, d, g, { surface, ink, ink2 }) {
 }
 
 // Returns whether some of the values are missing.
-// d: {view (mapView), half, moving, values (mm in box, -1 where missing), snow (the part of it that is snow, or null), box, base (tiles), grid, unit, one}
+// d: {view (mapView), half, moving, layer ('temperature' or 'wind', not for rain; values are then degrees C or m/s, NaN where missing), from (of the wind, see arrows),
+// values (mm in box, -1 where missing), snow (the part of it that is snow, or null), box, base (tiles), grid, unit, one}
 export function drawMap(canvas, legend, d) {
   const css = getComputedStyle(canvas), color = (n) => css.getPropertyValue(n).trim();
   const dark = matchMedia('(prefers-color-scheme: dark)').matches, ramp = dark ? DARK : LIGHT;
-  const colors = { surface: color('--surface'), ink: color('--ink'), ink2: color('--ink2') };
+  const layer = LAYER[d.layer], orange = dark ? ['#d28e05', '#191919'] : ['#f2a600', '#5a3d00'];
+  const colors = { surface: color('--surface'), ink: color('--ink'), ink2: color('--ink2'), road: (dark ? layer?.darkRoad : layer?.road) ?? orange };
   const dpr = window.devicePixelRatio || 1, guess = Math.round((canvas.clientWidth || 340) * dpr), real = exact.get(canvas), [px, py] = real && Math.abs(real[0] - guess) <= 2 ? real : [guess, guess];
   const size = px / dpr, { x, y, cos, sin } = d.view, { box } = d, see = d.view.box;
   const g = { size, px, dpr, half: d.half, s: size / (2 * d.half), m: size / 2 };
@@ -154,7 +194,8 @@ export function drawMap(canvas, legend, d) {
     c.fillStyle = blank; c.fillRect(see.i0 - 0.5, see.j0 - 0.5, see.w, see.h);
     c.fillStyle = colors.surface; c.fillRect(box.i0 - 0.5, box.j0 - 0.5, box.w, box.h);
   }
-  const shade = (at) => {
+  const marked = layer?.marks[d.unit], tint = layer?.shade(dark, d.unit, marked);
+  const shade = layer ? (at) => { const v = d.values[at]; if (v !== v) { gaps = true; return blank; } return tint(v); } : (at) => {
     const v = d.values[at] * per; if (v < 0) { gaps = true; return blank; }
     const white = d.snow ? Math.max(0, d.snow[at]) * per : 0, r = classOf(v - white) + 1, w = classOf(white) + 1;
     return r || w ? table[r][w] : null;
@@ -165,12 +206,13 @@ export function drawMap(canvas, legend, d) {
     if (now) { c.fillStyle = now; c.fillRect(box.i0 + from - r0, box.j0 + j - r0, i - from - 1 + 2 * r0, 2 * r0); }
     from = i; now = next;
   }
+  if (d.from) arrows(c, d, g, colors);
   // From the wide canvas to the map: moved, turned (north turns a little from place to place) and scaled
   const fit = () => {
     const o = drawn, z = g.s / o.s, a = x - o.x, b = y - o.y, turn = [cos * o.cos + sin * o.sin, sin * o.cos - cos * o.sin];
     return { z, turn, e: g.m - g.s * (a * cos + b * sin), f: g.m - g.s * (a * sin - b * cos) };
   };
-  const key = [size, dpr, dark].join();
+  const key = [size, dpr, dark, colors.road].join();
   let t = drawn?.key === key && drawn.base === d.base ? fit() : null;
   const reach = t && size * WIDE / 2 * t.z - 6; // how far the wide canvas goes from its middle
   if (!t || t.z < 0.7 || t.z > 1.5 || (!d.moving && (Math.abs(t.z - 1) > 1e-6 || Math.abs(t.turn[1]) * px > 0.5)) || Math.max(Math.abs(t.e - g.m), Math.abs(t.f - g.m)) + size / 2 > reach) {
@@ -182,12 +224,13 @@ export function drawMap(canvas, legend, d) {
   else { c.setTransform(t.z * t.turn[0], t.z * t.turn[1], -t.z * t.turn[1], t.z * t.turn[0], t.e * dpr, t.f * dpr); c.drawImage(over, -half, -half); }
   marks(c, d, g, colors);
 
-  const lk = `${d.unit}${d.one}${dark}`; if (legend.dataset.key === lk) return gaps; legend.dataset.key = lk;
-  legend.replaceChildren(...[['Rain', ramp], ['Snow, as water', table[0].slice(1)]].flatMap(([name, shades]) => {
+  const lk = `${d.unit}${d.one}${dark}${d.layer ?? ''}`; if (legend.dataset.key === lk) return gaps; legend.dataset.key = lk;
+  const scales = layer ? [[layer.title, layer.cells(marked, dark, d.unit), marked, layer.unit[d.unit]]] : [['Rain', ramp, bins, ` ${d.unit}`], ['Snow, as water', table[0].slice(1), bins, ` ${d.unit}`]];
+  legend.replaceChildren(...scales.flatMap(([name, shades, lows, unit]) => {
     const p = document.createElement('p'), ul = document.createElement('ul'); p.textContent = name;
-    ul.append(...bins.map((b, k) => {
+    ul.append(...lows.map((b, k) => {
       const li = document.createElement('li'), i = document.createElement('i'); i.style.background = shades[k];
-      li.append(i, k === bins.length - 1 ? `${b}+` : k === 0 ? `${b} ${d.unit}` : String(b)); return li;
+      li.append(i, k === lows.length - 1 ? `${b}+` : k === 0 ? `${b}${unit.length > 2 && unit[0] !== ' ' ? ' ' : ''}${unit}` : String(b)); return li;
     }));
     return [p, ul];
   }));

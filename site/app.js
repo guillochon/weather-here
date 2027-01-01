@@ -3,8 +3,11 @@ import { newestRun, runTime, HOURS } from './lib/noaa.js';
 import { latest, rainAt, rainIn, rainNow } from './lib/tiles.js';
 import { drawMap, loadBase, watchSize, HALF, ZOOMS } from './map.js';
 import { addressBox } from './search.js';
-import { toHash, fromHash } from './lib/link.js';
+import { toHash, fromHash, layerOf, withLayer } from './lib/link.js';
+import { seriesNow, fieldNow } from './lib/layers.js';
 import { draw, hourName, running } from './chart.js';
+import { drawLines, instant } from './lines.js';
+import { layerSwitch } from './switch.js';
 
 const $ = (id) => document.getElementById(id);
 const HOUR = 3600e3;
@@ -12,6 +15,19 @@ const UNITS = {
   mm: { name: 'mm', per: 1, fmt: (x) => `${x.toFixed(1)} mm`, shows: (x) => x >= 0.05 },
   in: { name: 'inches', per: 1 / 25.4, fmt: (x) => `${(x / 25.4).toFixed(2)} in`, shows: (x) => x >= 0.127 },
 };
+const whole = (x) => String(Math.round(x) || 0); // no -0
+// Temperature and wind: name of the unit, from degrees C or m/s, and how it is written
+const MORE = {
+  temperature: { in: { name: '°F', of: (x) => x * 1.8 + 32, fmt: (x) => `${whole(x)}°` }, mm: { name: '°C', of: (x) => x, fmt: (x) => `${whole(x)}°` } },
+  wind: { in: { name: 'mph', of: (x) => x * 2.23694, fmt: (x) => `${whole(x)} mph` }, mm: { name: 'km/h', of: (x) => x * 3.6, fmt: (x) => `${whole(x)} km/h` } },
+};
+const POINTS = ['north', 'north-northeast', 'northeast', 'east-northeast', 'east', 'east-southeast', 'southeast', 'south-southeast', 'south', 'south-southwest', 'southwest', 'west-southwest', 'west', 'west-northwest', 'northwest', 'north-northwest'];
+const MAPS = { // what the map can show of them, first one at first
+  temperature: [['hour', 'Each hour'], ['max', 'Highest'], ['min', 'Lowest']],
+  wind: [['gust', 'Gusts'], ['speed', 'Wind'], ['most', 'Strongest gust']],
+};
+let layer = 'rain';    // or 'temperature' or 'wind'
+const shows = { temperature: 'hour', wind: 'gust' }; // on their maps
 let unit = /^en-US\b/i.test(navigator.language) ? 'in' : 'mm';
 // What is on show: {place, point, grid, run: {start, rain, snow, maps, snowMaps}, past: {end, rain, snow, maps, snowMaps, was, wasSnow,
 // wasMaps, wasSnowMaps} or null, box (of the maps), base} and, put together by join(): {start, split, from, rain, snow, maps, snowMaps, total}
@@ -25,10 +41,10 @@ let loaded = 0;        // when the forecast was looked up
 let head = null;       // moves the tracking line in the charts
 let half = HALF;       // grid spacings from the middle of the map to its edge
 let moving = false;    // the map is being dragged or zoomed
-let peak = {};         // what the scales of the charts reach, kept while the map is moved
+let peak = {}, peaks = {}; // what the scales of the charts reach, of rain and of the others, kept while the map is moved
 let fromDevice = false; // the place came from the device: it stays out of the link
-const WIDE = 45, MORE = 20, NONE = []; // half the side of the area that is loaded once the map moves, or that much more than is on show
-const FAR = ZOOMS[0] + MORE;           // the same when reading from NOAA, where zooming out later would mean reading again
+const WIDE = 45, BEYOND = 20, NONE = []; // half the side of the area that is loaded once the map moves, or that much more than is on show
+const FAR = ZOOMS[0] + BEYOND;           // the same when reading from NOAA, where zooming out later would mean reading again
 let name = 'Downtown San Diego'; // of the place in the fields, if it has one
 
 document.querySelector(`#units input[value=${unit}]`).checked = true;
@@ -51,17 +67,18 @@ function outside() {
 }
 
 async function load(moved = false) {
-  if (!moved) peak = {}; // another place: fit the charts to it
+  for (const l in MORE) if (info?.[l]) info[l].failed = false; // try again
+  if (!moved) { peak = {}; peaks = {}; } // another place: fit the charts to it
   const id = ++token, place = readPlace();
   if (!place) { status('Latitude must be between -90 and 90, and longitude between -180 and 180.', true); return; }
   play(false); $('result').classList.add('old');
   if (direct) return readDirect(id, place);
   status('Loading the forecast…');
   try {
-    if (!info) { info = await latest(); loaded = Date.now(); }
+    if (!info) { info = await latest(); loaded = Date.now(); offered(); }
     let got;
     try { got = await fetchPlace(place, false); }
-    catch (e) { if (e.status !== 404) throw e; info = await latest(true); got = await fetchPlace(place, true); } // a new one was just published
+    catch (e) { if (e.status !== 404) throw e; info = await latest(true); offered(); got = await fetchPlace(place, true); } // a new one was just published
     if (id !== token) return;
     offer('');
     if (!got) outside();
@@ -70,7 +87,7 @@ async function load(moved = false) {
     if (id !== token) return;
     status(`The forecast could not be loaded: ${e.message}. Check the connection and press Show to try again.`, true);
     if (shown) $('result').hidden = true;
-    shown = null; info = null;
+    shown = null; info = null; offered();
     offer('NOAA’s own files may still work.');
     return;
   }
@@ -151,7 +168,7 @@ async function widen() {
   const s = shown;
   if (!s || s.widening || s.direct || (s.box && within(around(s, Math.max(HALF, half) + 8), s.box))) return;
   s.widening = true;
-  const box = around(s, Math.max(WIDE, half + MORE));
+  const box = around(s, Math.max(WIDE, half + BEYOND));
   try {
     const [run, past, base] = await Promise.all([rainIn(info.grid, runSet(), box), pastMaps(s.past, box), loadBase(s.grid, box).catch(() => null)]);
     if (s !== shown) return;
@@ -180,7 +197,7 @@ function take() {
 function refresh() {
   const known = take() || !shown.moved;
   $('result').classList.toggle('wait', !known);
-  if (known) render(); else { join(); whereabouts(); renderHour(); }
+  if (known || layer !== 'rain') render(); else { join(); whereabouts(); renderHour(); }
 }
 
 /** Move the map's middle, and with it the place, by some pixels. */
@@ -206,13 +223,16 @@ function field(a, b, name) {
   return c.v;
 }
 
-const mode = () => document.querySelector('#mode input:checked').value;
-const setMode = (m) => { document.querySelector(`#mode input[value=${m}]`).checked = true; };
-const byHour = () => mode() === 'hour' || mode() === 'sofar'; // the modes that follow the player
+const mode = () => (layer === 'rain' ? document.querySelector('#mode input:checked').value : shows[layer]);
+const setMode = (m) => { document.querySelector(`${layer === 'rain' ? '#mode' : '#mode2'} input[value=${m}]`).checked = true; if (layer !== 'rain') shows[layer] = m; };
+const byHour = () => ['hour', 'sofar', 'gust', 'speed'].includes(mode()); // the modes that follow the player
+/** The hours of the chart and the player. For temperature and wind the value of an hour is that at its end. */
+const axis = () => (layer === 'rain' ? { start: shown.start, n: shown.rain.length } : { start: runTime(info.run), n: info.hours });
 
 // Everything that follows the chosen hour: the tracking line, the text beside the player and the map
 function renderHour() {
   if (!shown?.rain) return; // nothing put together yet
+  if (layer !== 'rain') { renderLayerHour(); return; }
   const { rain, snow, total, split, from, start } = shown, n = rain.length, m = mode(), u = UNITS[unit], k = Math.min(n, +$('hour').value) - 1;
   const sum = (a, b) => rain.slice(a, b).reduce((s, x) => s + (x ?? 0), 0), is = k < split ? 'measured' : 'forecast';
   head?.(byHour() ? k : null);
@@ -247,6 +267,121 @@ function renderHour() {
   $('mapnote').textContent = note;
 }
 
+// Temperature and wind
+let due = 0, again = 0;
+/** A tile of them has come, or not. */
+function arrived(e) {
+  if (e?.status === 404 && Date.now() - again > 60e3) { again = Date.now(); info = null; load(true); return; } // a newer one was published since
+  if (e) for (const l in MORE) if (info?.[l]) info[l].failed = true;
+  due ||= requestAnimationFrame(() => { due = 0; if (shown && layer !== 'rain') render(); });
+}
+/** Their values at the place, in the unit on show, or null while they are on the way. */
+function series() {
+  const set = info?.[layer]; if (!set || set.failed || !shown) return null;
+  const { of } = MORE[layer][unit], get = (what) => seriesNow(shown.grid, set, layer, what, shown.point, arrived), a = get(layer === 'wind' ? 'gust' : 'temperature');
+  return a && { main: a.map(of), second: layer === 'wind' ? get('speed').map(of) : null, from: layer === 'wind' ? get('from') : null };
+}
+/** The value nearest to now, from 0. */
+const soonest = ({ start, n }) => Math.max(0, Math.min(n - 1, Math.round((Date.now() - start) / HOUR) - 1));
+const ends = (v, from, to, sign) => { let b = from; for (let k = from; k < to; k++) if (sign * v[k] > sign * v[b]) b = k; return b; };
+
+function renderLayer() {
+  const s = series(), a = axis(), { start, n } = a, u = MORE[layer][unit], now = Date.now(), wind = layer === 'wind', rainUnit = UNITS[unit];
+  $('run').textContent = `Forecast started ${when(start, { timeZoneName: 'short' })} (${new Date(start).getUTCHours().toString().padStart(2, '0')} UTC). Not measured: the model’s own ${wind ? 'wind' : 'temperature'} at each full hour. Model point ${shown.point.km.toFixed(1)} km from here.`;
+  $('hour').max = n; $('hour').value = (hourAt === null ? nowHour() : Math.max(0, Math.min(n - 1, Math.round((hourAt - start) / HOUR)))) + 1; // the chosen time stays as it is, for the rain
+  if (hourAt === null) hourAt = start + ($('hour').value - 1) * HOUR;
+  const card = (k, ...text) => ['a', 'b', 'c'].forEach((c, q) => { $(c + k).textContent = text[q]; });
+  const i = soonest(a), over = now > start + n * HOUR, at = (k) => instant(start, k), day = Math.min(n, i + 25);
+  $('result').classList.toggle('wait', !s);
+  if (!s) {
+    for (const [k, name] of (wind ? ['Wind now', 'Strongest gust', 'Strongest wind'] : ['Now', 'High, next 24 hours', 'Low, next 24 hours']).entries()) card(k, name, '–', '');
+    renderHour(); return;
+  }
+  const other = MORE[layer][unit === 'in' ? 'mm' : 'in'], back = (x) => (wind ? x / (unit === 'in' ? 2.23694 : 3.6) : unit === 'in' ? (x - 32) / 1.8 : x);
+  const amount = (id, x) => { const q = document.createElement('small'); q.textContent = ` ${wind ? other.fmt(other.of(back(x))) : `${whole(other.of(back(x)))}${other.name}`}`; $(id).replaceChildren(wind ? u.fmt(x) : `${whole(x)}${u.name}`, q); };
+  let peak = null;
+  if (wind) {
+    const g = ends(s.main, i, n, 1), w = ends(s.second, i, n, 1); peak = g;
+    card(0, over ? 'This forecast has ended' : 'Wind now', '', `from the ${POINTS[s.from[i]]}, gusts ${u.fmt(s.main[i])}`); amount('b0', s.second[i]);
+    card(1, 'Strongest gust', '', at(g)); amount('b1', s.main[g]); card(2, 'Strongest wind', '', `${at(w)}, from the ${POINTS[s.from[w]]}`); amount('b2', s.second[w]);
+  } else {
+    const h = ends(s.main, i, day, 1), l = ends(s.main, i, day, -1);
+    card(0, over ? 'This forecast has ended' : 'Now', '', `forecast for ${at(i)}`); amount('b0', s.main[i]);
+    card(1, 'High, next 24 hours', '', at(h)); amount('b1', s.main[h]); card(2, 'Low, next 24 hours', '', at(l)); amount('b2', s.main[l]);
+  }
+  // The rain of the same hours, where it is known
+  const shift = Math.round((start - shown.start) / HOUR), known = !shown.moved || take(), of = (row) => Array.from({ length: n }, (_, k) => (known ? row[k + shift] : null) ?? null);
+  const rain = of(shown.rain), snow = of(shown.snow), most = Math.max(0, ...rain.map((x) => x ?? 0));
+  const wet = (k) => (rain[k] === null ? [] : [[rainUnit.fmt(rain[k]), rainUnit.shows(snow[k] ?? 0) ? `rain and snow in the hour before, ${rainUnit.fmt(snow[k])} of it snow` : 'rain in the hour before']]);
+  $('svg').setAttribute('aria-label', `${wind ? 'Wind and gusts' : 'Temperature'} hour by hour. ${[0, 1, 2].map((k) => `${$('a' + k).textContent}: ${$('b' + k).firstChild.textContent}, ${$('c' + k).textContent}.`).join(' ')} Use the arrow keys, or the table below.`);
+  peaks.moving = moving; peaks.time = performance.now();
+  head = drawLines($('svg'), $('tip'), {
+    least: peaks, name: layer + unit, title: wind ? 'Gusts and wind' : 'Temperature', start, unit: u.name, fmt: wind ? whole : u.fmt, low: wind, floor: wind ? (unit === 'in' ? 20 : 30) : unit === 'in' ? 20 : 10,
+    lines: [{ values: s.main, kind: 'main' }, ...(wind ? [{ values: s.second, kind: 'second' }] : [])], from: s.from, peak,
+    level: wind ? null : { value: unit === 'in' ? 32 : 0, label: 'Freezing' }, rain, snow, strip: most > 0 ? `Rain and snow${snow.some((x) => rainUnit.shows(x ?? 0)) ? ' (purple)' : ''}, heaviest hour ${rainUnit.fmt(most)}` : 'Rain and snow: none',
+    tips: (k) => (wind ? [[u.fmt(s.main[k]), 'gusts'], [u.fmt(s.second[k]), `wind from the ${POINTS[s.from[k]]}`], ...wet(k)] : [[`${whole(s.main[k])}${u.name}`, 'forecast'], ...wet(k)]), now, onpick: pick,
+  });
+  if (!moving) {
+    const names = wind ? [`Gusts (${u.name})`, `Wind (${u.name})`, 'From the', `Rain and snow (${rainUnit.name})`] : [`Temperature (${u.name})`, `Rain and snow (${rainUnit.name})`];
+    ['th1', 'ths', 'th2', 'th3'].forEach((id, k) => { $(id).hidden = !names[k]; $(id).textContent = names[k] ?? ''; });
+    $('rows').replaceChildren(...s.main.map((x, k) => {
+      const tr = document.createElement('tr'), th = document.createElement('th'); th.scope = 'row'; th.textContent = at(k); tr.append(th);
+      const wetness = rain[k] === null ? '–' : rainUnit.fmt(rain[k]).split(' ')[0];
+      for (const v of wind ? [whole(x), whole(s.second[k]), POINTS[s.from[k]], wetness] : [whole(x), wetness]) { const td = document.createElement('td'); td.textContent = v; tr.append(td); }
+      return tr;
+    }));
+  }
+  renderHour();
+}
+
+function renderLayerHour() {
+  const s = series(), set = info?.[layer], a = axis(), { start, n } = a, m = mode(), u = MORE[layer][unit], k = Math.min(n, +$('hour').value) - 1, i = soonest(a), wind = layer === 'wind';
+  const write = (x) => (wind ? u.fmt(x) : `${whole(x)}${u.name}`), each = byHour();
+  head?.(s && each ? k : null);
+  let title, here = s ? '' : 'Loading…';
+  if (each) { title = instant(start, k); if (s) here = wind ? `gusts ${write(s.main[k])}, wind ${write(s.second[k])} from the ${POINTS[s.from[k]]}` : write(s.main[k]); }
+  else {
+    const q = s && ends(s.main, i, n, m === 'min' ? -1 : 1);
+    title = `${wind ? 'Strongest gust' : m === 'min' ? 'Lowest' : 'Highest'} from ${instant(start, i)} to ${instant(start, n - 1)}`; if (s) here = `${write(s.main[q])} here, ${instant(start, q)}`;
+  }
+  $('hour').setAttribute('aria-valuetext', each ? `${title}, ${here}` : title); $('hourname').textContent = title; $('here').textContent = here; $('then').textContent = '';
+  const view = mapView(shown.grid, shown.place.lat, shown.place.lon, half), { box } = view, what = wind ? (m === 'speed' ? 'speed' : 'gust') : 'temperature', how = each ? 'hour' : m === 'min' ? 'min' : 'max';
+  let note = shown.baseFailed ? 'Roads and borders could not be loaded.' : '';
+  const get = (w) => fieldNow(shown.grid, set, layer, w, how, each ? k : i, box, arrived), got = set && !set.failed ? get(what) : null;
+  $('map').classList.toggle('old', !got);
+  if (!got) note = `The ${layer} could not be loaded. Press Show to try again.`;
+  else {
+    drawMap($('map'), $('legend'), { view, half, moving, layer, values: got.values, from: wind && each ? get('from').values : null, box, base: shown.base || NONE, grid: shown.grid, unit });
+    if (!got.whole && !note) note = 'Loading the map…';
+  }
+  if (!set || set.failed) $('here').textContent = 'not available';
+  $('map').setAttribute('aria-label', `Map of the ${wind ? (what === 'speed' ? 'wind' : 'gusts') : 'temperature'} within about ${Math.round(half * 3)} km. The arrow keys move it. ${title}. At the marker: ${here}.`);
+  $('mapnote').textContent = note;
+}
+
+/** Change what the page shows. */
+function setLayer(l) {
+  play(false); layer = l; document.documentElement.dataset.layer = l; const rain = l === 'rain';
+  for (const id of ['tiles', 'mode']) $(id).hidden = !rain;
+  for (const id of ['cards', 'mode2']) $(id).hidden = rain;
+  $('windkey').hidden = l !== 'wind'; if (!rain) { $('key').hidden = $('source').hidden = true; }
+  $('maptitle').textContent = `${{ rain: 'Rain and snow', temperature: 'Temperature', wind: 'Wind' }[l]} around this place`;
+  if (!rain) $('mode2').replaceChildren($('mode2').firstElementChild, ...MAPS[l].map(([value, text]) => {
+    const label = document.createElement('label'), input = document.createElement('input'), span = document.createElement('span');
+    Object.assign(input, { type: 'radio', name: 'mode2', value, checked: shows[l] === value }); span.textContent = text; label.append(input, span); return label;
+  }));
+  head = null; $('result').classList.remove('wait');
+}
+/** Only what the newest forecast has can be chosen. */
+function offered() {
+  layers.allow((l) => l === 'rain' || !!info?.[l]);
+  if (layer !== 'rain' && !info?.[layer]) { setLayer('rain'); layers.set('rain', false); }
+}
+const layers = layerSwitch($('layers'), (l) => {
+  setLayer(l); history.replaceState(null, '', withLayer(location.hash, l) || location.pathname + location.search);
+  requestAnimationFrame(() => setTimeout(render)); // the switch moves first
+});
+
 // Playing: four hours a second
 let playing = 0, last = 0;
 function play(on) {
@@ -254,13 +389,13 @@ function play(on) {
   $('play').setAttribute('aria-label', on ? 'Pause' : 'Play'); $('play').title = on ? 'Pause' : 'Play';
   $('playicon').setAttribute('d', on ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4.5v15l13-7.5z');
   if (!on || !shown) return;
-  if (!byHour()) setMode('hour');
-  if (+$('hour').value >= shown.rain.length) setHour(1); // from the start of the measured rain
+  if (!byHour()) setMode(eachHour());
+  if (+$('hour').value >= axis().n) setHour(1); // from the start
   renderHour(); last = performance.now();
   const step = (t) => {
     if (t - last >= 250) {
       last = t - last > 500 ? t : last + 250;
-      if (!shown || +$('hour').value >= shown.rain.length) { play(false); return; }
+      if (!shown || +$('hour').value >= axis().n) { play(false); return; }
       setHour(+$('hour').value + 1); renderHour();
     }
     playing = requestAnimationFrame(step);
@@ -268,9 +403,10 @@ function play(on) {
   playing = requestAnimationFrame(step);
 }
 /** The hour going on now, or the first one when the forecast is over. */
-function nowHour() { const k = Math.floor((Date.now() - shown.start) / HOUR); return k >= 0 && k < shown.rain.length ? k : 0; }
-const setHour = (v) => { $('hour').value = v; hourAt = shown.start + (v - 1) * HOUR; };
-function pick(k) { play(false); setHour(k + 1); if (!byHour()) setMode('hour'); renderHour(); }
+function nowHour() { const { start, n } = axis(), k = Math.floor((Date.now() - start) / HOUR); return k >= 0 && k < n ? k : 0; }
+const setHour = (v) => { $('hour').value = v; hourAt = axis().start + (v - 1) * HOUR; };
+function pick(k) { play(false); setHour(k + 1); if (!byHour()) setMode(eachHour()); renderHour(); }
+const eachHour = () => (layer === 'wind' ? 'gust' : 'hour');
 
 // Tiles are published on a schedule, which can lag. Ask NOAA only once a newer whole run is due.
 async function lookForNewer(id) {
@@ -332,6 +468,8 @@ function render() {
   const n = rain.length, end = start + n * HOUR, sum = (a) => a.reduce((s, x) => s + (x ?? 0), 0);
   $('result').hidden = false; $('result').classList.remove('old', 'wait');
   whereabouts();
+  if (layer !== 'rain') { renderLayer(); return; }
+  $('ths').hidden = $('th2').hidden = false;
   $('run').textContent = `Forecast started ${when(run.start, { timeZoneName: 'short' })} (${new Date(run.start).getUTCHours().toString().padStart(2, '0')} UTC). ${split ? `Rain measured up to ${when(start + split * HOUR)}.` : 'The measured rain could not be loaded.'} Model point ${point.km.toFixed(1)} km from here.`;
 
   const amount = (dd, mm) => { const s = document.createElement('small'); s.textContent = ` ${other.fmt(mm)}`; dd.replaceChildren(u.fmt(mm), s); };
@@ -382,14 +520,15 @@ const address = addressBox($('address'), $('found'), (d) => {
 $('place').addEventListener('submit', (e) => { fromDevice = false; e.preventDefault(); if (address.pending) address.submit(); else { keepLink(); load(); } });
 // An entered place, or one the map was moved to, goes into the page's link, to bookmark or share. A position from the device
 // does not, nor does the map moved from there, unless Show is pressed.
-function keepLink() { const p = readPlace(); if (p) history.replaceState(null, '', toHash(p)); }
+function keepLink() { const p = readPlace(); if (p) history.replaceState(null, '', withLayer(toHash(p), layer)); }
 function openLink() {
+  const l = layerOf(location.hash); if (l !== layer) { setLayer(l); layers.set(l, false); }
   const p = fromHash(location.hash); if (!p) return false;
   fromDevice = false;
   $('lat').value = p.lat; $('lon').value = p.lon; name = p.name; address.clear(); $('address').value = name;
   return true;
 }
-addEventListener('hashchange', () => { if (openLink()) load(); });
+addEventListener('hashchange', () => { if (openLink()) load(); else render(); });
 for (const f of ['lat', 'lon']) $(f).addEventListener('input', () => { name = ''; address.clear(); });
 $('units').addEventListener('change', (e) => { unit = e.target.value; render(); });
 $('direct').addEventListener('click', () => { direct = true; load(); });
@@ -400,7 +539,7 @@ $('locate').addEventListener('click', () => {
     $('locate').disabled = false;
     // Three decimals, about 100 m, are plenty for a 3 km grid.
     $('lat').value = p.coords.latitude.toFixed(3); $('lon').value = p.coords.longitude.toFixed(3);
-    fromDevice = true; name = 'Your location'; address.clear(); history.replaceState(null, '', location.pathname + location.search); load();
+    fromDevice = true; name = 'Your location'; address.clear(); history.replaceState(null, '', withLayer('', layer) || location.pathname + location.search); load();
   }, (e) => {
     $('locate').disabled = false;
     status(e.code === 1 ? 'Location is not allowed for this page. You can type the latitude and longitude instead.' : 'The location could not be found. You can type the latitude and longitude instead.', true);
@@ -408,7 +547,8 @@ $('locate').addEventListener('click', () => {
 });
 $('source').addEventListener('change', renderHour);
 $('mode').addEventListener('change', () => { if (!byHour()) play(false); renderHour(); });
-$('hour').addEventListener('input', () => { play(false); hourAt = shown.start + ($('hour').value - 1) * HOUR; if (!byHour()) setMode('hour'); renderHour(); });
+$('mode2').addEventListener('change', (e) => { shows[layer] = e.target.value; if (!byHour()) play(false); renderHour(); });
+$('hour').addEventListener('input', () => { play(false); hourAt = axis().start + ($('hour').value - 1) * HOUR; if (!byHour()) setMode(eachHour()); renderHour(); });
 $('play').addEventListener('click', () => play(!playing));
 
 // Moving and zooming the map. Everything between two frames is taken together.
