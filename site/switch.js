@@ -6,6 +6,9 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 export function layerSwitch(box, then, passing) {
   const thumb = box.querySelector('#thumb'), inputs = [...box.querySelectorAll('input')], scenes = [...thumb.querySelectorAll('.scene')], last = inputs.length - 1;
   let at = 0, drag = null;
+  // The same scenes, faint, each behind its own choice, so that all of them go on moving
+  const rest = document.createElement('div'); rest.id = 'rest'; rest.setAttribute('aria-hidden', 'true');
+  rest.append(...scenes.map((s) => s.cloneNode(true))); box.prepend(rest);
   const near = () => Math.round(at);
   /** Put the pill at 0 ... last, or anywhere between. Every scene lies over the one before it, so that one color turns into the next. */
   const put = (x) => {

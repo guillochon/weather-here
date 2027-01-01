@@ -77,28 +77,41 @@ fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-
 .scene.wind { background: linear-gradient(120deg, #0b6e77, #0e7c72 55%, #2b8a5f); opacity: 0; }
 .scene path { fill: none; stroke: #fff; stroke-linecap: round; }
 .scene.rain g { stroke-width: 1.6; opacity: .4; } .scene.rain circle { fill: #fff; }
-.scene.rain g > * { animation: fall 1.1s linear infinite; }
-.scene.rain .d1 { animation-delay: -.62s; } .scene.rain .d2 { animation-delay: -.31s; } .scene.rain .d3 { animation-delay: -.87s; }
-.scene.rain .slow { animation-duration: 3.2s; animation-name: drift; }
+.scene.rain g > * { animation: fall 4.2s linear infinite; }
+/* Three speeds and seven starts, so that no two drops near each other fall together */
+.scene.rain g > :nth-child(3n) { animation-duration: 5s; } .scene.rain g > :nth-child(3n+1) { animation-duration: 3.7s; }
+.scene.rain g > :nth-child(7n+1) { animation-delay: -.4s; } .scene.rain g > :nth-child(7n+2) { animation-delay: -2.5s; } .scene.rain g > :nth-child(7n+3) { animation-delay: -1.3s; } .scene.rain g > :nth-child(7n+4) { animation-delay: -3.4s; } .scene.rain g > :nth-child(7n+5) { animation-delay: -.9s; } .scene.rain g > :nth-child(7n+6) { animation-delay: -2.9s; } .scene.rain g > :nth-child(7n) { animation-delay: -1.9s; }
+.scene.rain g > .slow { animation-duration: 10s; animation-name: drift; }
 @keyframes fall { to { transform: translate(-22px, 78px); } }
 @keyframes drift { 50% { transform: translate(7px, 32px); } to { transform: translate(-4px, 66px); } }
-.sun { fill: #ffd257; } .halo { fill: #ffd257; opacity: .2; animation: glow 3s ease-in-out infinite; } .halo.two { animation-delay: -1.5s; }
-.rays { stroke-width: 3; opacity: .75; animation: turn 16s linear infinite; } .scene .rays path { stroke: #ffd257; }
+.sun { fill: #ffd257; } .halo { fill: #ffd257; opacity: .2; animation: glow 8s ease-in-out infinite; } .halo.two { animation-delay: -4s; }
+.rays { stroke-width: 3; opacity: .75; animation: turn 48s linear infinite; } .scene .rays path { stroke: #ffd257; }
 @keyframes glow { 50% { transform: scale(1.18); opacity: .32; } }
 @keyframes turn { to { transform: rotate(360deg); } }
 .scene.wind g { stroke-width: 1.8; opacity: .5; }
-.scene.wind path { stroke-dasharray: 22 28; animation: blow 4.6s linear -1.3s infinite; }
-.scene.wind .w1 { animation-duration: 3.4s; animation-delay: -.4s; } .scene.wind .w2 { animation-duration: 4.1s; animation-delay: -2.9s; } .scene.wind .w3 { animation-duration: 3s; animation-delay: -.9s; }
+.scene.wind path { stroke-dasharray: 22 28; animation: blow 14s linear -4s infinite; }
+.scene.wind .w1 { animation-duration: 11s; animation-delay: -1.3s; } .scene.wind .w2 { animation-duration: 12.5s; animation-delay: -8.8s; } .scene.wind .w3 { animation-duration: 10s; animation-delay: -3s; }
+.scene.wind g { animation: sway 9s ease-in-out infinite; }
+@keyframes sway { 0%, to { transform: translateY(-1.5px); } 50% { transform: translateY(1.5px); } }
 @keyframes blow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+/* Behind the choices that are not on: the same scenes, faint, on a tint that runs from one color to the next */
+#rest { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; display: grid; grid-template-columns: repeat(3, 1fr); padding: 0 5px; background: linear-gradient(90deg, rgba(43,127,227,.2), rgba(74,63,184,.16) 30%, rgba(207,68,22,.17) 42%, rgba(224,122,18,.2) 62%, rgba(14,124,114,.17) 74%, rgba(43,138,95,.22)); }
+#rest .scene { position: static; min-width: 0; background: none; opacity: .75; overflow: visible; }
+#rest .rain path { stroke: #2b7fe3; } #rest .rain circle { fill: #2b7fe3; } #rest .wind path { stroke: #0e8c81; }
+#rest .rain { -webkit-mask-image: linear-gradient(90deg, #000 75%, transparent); mask-image: linear-gradient(90deg, #000 75%, transparent); }
+#rest .wind { -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%); mask-image: linear-gradient(90deg, transparent, #000 35%); }
+#rest .temperature { opacity: .5; } #rest .temperature > g { transform: translate(266px, 6px) scale(.7); } #rest .sun { fill: #f2a91e; opacity: .6; } #rest .halo { fill: #f2a91e; } #rest .rays path { stroke: #e8960f; } #rest .rays { opacity: .5; }
+@media (prefers-color-scheme: dark) { #rest .rain path { stroke: #7db4f5; } #rest .rain circle { fill: #7db4f5; } #rest .wind path { stroke: #5fd0c4; } }
 #layers label { z-index: 1; } #layers input { width: 100%; height: 100%; cursor: inherit; }
-#layers span, #layers input:checked + span { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; background: none; color: var(--ink2); font-size: 15px; font-weight: 600; white-space: nowrap; transition: color .3s; }
+#layers span, #layers input:checked + span { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; background: none; color: color-mix(in srgb, var(--ink) 50%, var(--ink2)); font-size: 15px; font-weight: 600; white-space: nowrap; transition: color .3s; }
 #layers[data-near=rain] [data-layer=rain] span, #layers[data-near=temperature] [data-layer=temperature] span, #layers[data-near=wind] [data-layer=wind] span { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
 #layers label:hover span { color: var(--ink); } #layers input:disabled + span { opacity: .4; }
 #layers input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 25px; }
 #layers span svg { flex: none; transition: transform .4s cubic-bezier(.3,1.6,.5,1); }
 #layers input:checked + span svg { transform: scale(1.14); } #layers label:hover svg { transform: scale(1.14) rotate(-6deg); }
 @media (max-width: 480px) { #layers span, #layers input:checked + span { flex-direction: column; gap: 0; font-size: 12.5px; line-height: 1.2; } #layers span svg { width: 22px; height: 22px; } #layers { height: 64px; border-radius: 32px; } #thumb > div { border-radius: 27px; } }
-@media (prefers-reduced-motion: reduce) { .scene *, #thumb, .scene, #layers span svg { animation: none !important; transition: none !important; } .scene.rain g > * { transform: translate(-10px, 36px); } .scene.rain .d1 { transform: translate(-14px, 52px); } .scene.rain .d2 { transform: translate(-5px, 20px); } }
+/* Less motion: the pill jumps rather than slides. The scenes are slow and small, and go on. */
+@media (prefers-reduced-motion: reduce) { #thumb, #layers span svg { transition: none !important; } }
 @media (forced-colors: active) { #layers input:checked + span { outline: 3px solid Highlight; border-radius: 25px; } }
 
 
