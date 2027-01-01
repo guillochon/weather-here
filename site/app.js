@@ -1,7 +1,7 @@
 import { nearest, mapView, fromGrid } from './lib/grid.js';
 import { newestRun, runTime, HOURS } from './lib/noaa.js';
 import { latest, rainAt, rainIn, rainNow } from './lib/tiles.js';
-import { drawMap, loadBase, HALF, ZOOMS } from './map.js';
+import { drawMap, loadBase, watchSize, HALF, ZOOMS } from './map.js';
 import { addressBox } from './search.js';
 import { toHash, fromHash } from './lib/link.js';
 import { draw, hourName, running } from './chart.js';
@@ -27,7 +27,8 @@ let half = HALF;       // grid spacings from the middle of the map to its edge
 let moving = false;    // the map is being dragged or zoomed
 let peak = {};         // what the scales of the charts reach, kept while the map is moved
 let fromDevice = false; // the place came from the device: it stays out of the link
-const WIDE = 45, NONE = []; // half the side of the area that is loaded once the map moves
+const WIDE = 45, MORE = 20, NONE = []; // half the side of the area that is loaded once the map moves, or that much more than is on show
+const FAR = ZOOMS[0] + MORE;           // the same when reading from NOAA, where zooming out later would mean reading again
 let name = 'Downtown San Diego'; // of the place in the fields, if it has one
 
 document.querySelector(`#units input[value=${unit}]`).checked = true;
@@ -130,7 +131,7 @@ function join() {
 
 // The map needs the tiles around the place too; the charts do not wait for them.
 async function fillMap(id) {
-  const s = shown, { box } = mapView(s.grid, s.place.lat, s.place.lon, HALF);
+  const s = shown, box = around(s, Math.max(HALF, half));
   const [run, past] = await Promise.allSettled([rainIn(info.grid, runSet(), box), pastMaps(s.past, box)]);
   if (id !== token || s.box) return; // widen() may have been faster
   if (run.value) { Object.assign(s.run, run.value); s.box = box; } else s.mapFailed = true;
@@ -139,7 +140,7 @@ async function fillMap(id) {
 }
 async function fillBase(id) {
   const s = shown;
-  try { const b = await loadBase(s.grid, mapView(s.grid, s.place.lat, s.place.lon, HALF).box); s.base ??= b; } catch { s.baseFailed = true; }
+  try { const b = await loadBase(s.grid, around(s, Math.max(HALF, half))); s.base ??= b; } catch { s.baseFailed = true; }
   if (id === token) renderHour();
 }
 
@@ -148,9 +149,9 @@ const around = (s, r) => mapView(s.grid, s.place.lat, s.place.lon, r).box;
 /** Load a wider area around the place, when the map comes near the edge of what is there. */
 async function widen() {
   const s = shown;
-  if (!s || s.widening || s.direct || (s.box && within(around(s, HALF + 8), s.box))) return;
+  if (!s || s.widening || s.direct || (s.box && within(around(s, Math.max(HALF, half) + 8), s.box))) return;
   s.widening = true;
-  const box = around(s, WIDE);
+  const box = around(s, Math.max(WIDE, half + MORE));
   try {
     const [run, past, base] = await Promise.all([rainIn(info.grid, runSet(), box), pastMaps(s.past, box), loadBase(s.grid, box).catch(() => null)]);
     if (s !== shown) return;
@@ -238,7 +239,9 @@ function renderHour() {
   $('map').classList.toggle('old', !ready);
   if (ready) {
     $('map').setAttribute('aria-label', `Map of the rain and snow within about ${Math.round(half * 3)} km. The arrow keys move it. ${title}. At the marker: ${here}. ${$('then').textContent}${old ? '. The map shows the day-ahead forecast.' : ''}`);
-    const gaps = drawMap($('map'), $('legend'), { view: mapView(shown.grid, shown.place.lat, shown.place.lon, HALF), half, moving, values: field(a, b, old ? 'wasMaps' : 'maps'), snow: field(a, b, old ? 'wasSnowMaps' : 'snowMaps'), box: shown.box, base: shown.base || NONE, grid: shown.grid, unit, one: m === 'hour' });
+    const view = mapView(shown.grid, shown.place.lat, shown.place.lon, half);
+    const gaps = drawMap($('map'), $('legend'), { view, half, moving, values: field(a, b, old ? 'wasMaps' : 'maps'), snow: field(a, b, old ? 'wasSnowMaps' : 'snowMaps'), box: shown.box, base: shown.base || NONE, grid: shown.grid, unit, one: m === 'hour' });
+    if (!note && shown.widening && !within(view.box, shown.box)) note = 'Loading the rest of the map…';
     if (gaps && !note) note = b < split && !old ? 'Gray: out of reach of the radars and gauges.' : 'Gray: missing.';
   }
   $('mapnote').textContent = note;
@@ -296,7 +299,7 @@ function readDirect(id, place) {
       rain[m.h - 1] = m.mm; maps[m.h - 1] = m.patch; snow[m.h - 1] = m.snow; snowMaps[m.h - 1] = m.snowPatch; direct = m.run;
       if (!got++) {
         const s = shown = { place, point: m.point, grid: m.grid, run: { start: runTime(m.run), rain, snow, maps, snowMaps }, past: null, direct: true, loading: true };
-        s.box = around(s, WIDE);
+        s.box = around(s, FAR);
         fillBase(id);
         // The measured rain comes from the prepared tiles, if they can be had.
         if (info?.past) fetchPast(m.point, true).then(async (p) => {
@@ -314,7 +317,7 @@ function readDirect(id, place) {
       status(missing ? `${missing} of ${HOURS} hours could not be read (gray), so the amounts are too low. Press Show to try those again.` : '', !!missing);
     }
   };
-  worker.postMessage({ id, run: typeof direct === 'string' ? direct : null, half: WIDE, ...place });
+  worker.postMessage({ id, run: typeof direct === 'string' ? direct : null, half: FAR, ...place });
 }
 
 let hourAt = null; // the time the player is at, kept when the row of hours changes
@@ -424,6 +427,7 @@ function shift(dx, dy, z = 1) {
 function setZoom(h) {
   half = Math.max(ZOOMS.at(-1), Math.min(ZOOMS[0], h));
   $('in').disabled = half <= ZOOMS.at(-1); $('out').disabled = half >= ZOOMS[0];
+  widen();
 }
 function settle() {
   clearTimeout(rest); if (!moving) return;
@@ -431,7 +435,7 @@ function settle() {
   moving = false; $('result').classList.remove('moving');
   if (!shown) return;
   if (shown.moved && !fromDevice) keepLink();
-  if (shown.direct && !within(around(shown, HALF), shown.box)) load(true); // NOAA's files are still at hand
+  if (shown.direct && !within(around(shown, half), shown.box)) load(true); // NOAA's files are still at hand
   else if ($('result').classList.contains('wait')) renderHour(); else render();
 }
 const soon = () => { clearTimeout(rest); rest = setTimeout(settle, 250); };
@@ -465,8 +469,10 @@ $('map').addEventListener('keydown', (e) => {
   if (!by || quiet() || e.ctrlKey || e.metaKey || e.altKey) return;
   e.preventDefault(); shift(...by); soon();
 });
-$('in').addEventListener('click', () => { setZoom(ZOOMS.find((z) => z < half - 0.1) ?? half); renderHour(); });
-$('out').addEventListener('click', () => { setZoom(ZOOMS.findLast((z) => z > half + 0.1) ?? half); renderHour(); });
+const jump = (z) => { setZoom(z ?? half); if (shown?.direct && !shown.loading && !within(around(shown, half), shown.box)) load(true); else renderHour(); };
+$('in').addEventListener('click', () => jump(ZOOMS.find((z) => z < half - 0.1)));
+$('out').addEventListener('click', () => jump(ZOOMS.findLast((z) => z > half + 0.1)));
+watchSize($('map'), renderHour);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderHour);
 let width = 0;
 new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== width) { width = w; if (shown) render(); } }).observe($('chart'));
