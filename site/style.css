@@ -81,6 +81,8 @@ svg#svg:focus:not(:focus-visible) { outline: none; }
 #svg .title, #svg .value { fill: var(--ink); font-size: 14px; font-weight: 600; }
 #svg .value { font-size: 12px; }
 #svg .grid { stroke: var(--grid); }
+#svg .day, #svg .hour { stroke: var(--axis); }
+#svg .hour { stroke-width: .5; }
 #svg .axis { stroke: var(--axis); }
 #svg .bar { fill: var(--series); }
 #svg .bar.on { filter: brightness(1.25); }

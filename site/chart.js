@@ -43,7 +43,7 @@ export function scale(least, name, ...values) {
 // Returns head(k): puts the tracking line at the end of hour k in both charts, or hides it (null).
 export function draw(svg, tip, d) {
   const W = Math.max(280, svg.parentNode.clientWidth), L = 40, R = 14, w = W - L - R, n = d.rain.length;
-  const small = W < 480, T1 = 42, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, H = T2 + H2 + 28;
+  const small = W < 480, T1 = 62, H1 = small ? 115 : 170, T2 = T1 + H1 + 48, H2 = small ? 80 : 120, H = T2 + H2 + 28;
   const slot = w / n, x = (t) => L + (t - d.start) / HOUR * slot;
   const u = d.unit, split = d.split || 0, total = running(d.rain, split), was = d.was, wasTotal = was && running(was, split);
   let s = 0; const snow = d.rain.map((r, k) => Math.min(r ?? 0, d.snow?.[k] ?? 0)), snowTotal = snow.map((x) => (s += x));
@@ -53,9 +53,9 @@ export function draw(svg, tip, d) {
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
   const add = (...a) => svg.appendChild(el(...a));
 
-  const panel = (title, top, h, max) => {
+  const panel = (title, at, top, h, max) => {
     const tk = ticks(max), y = (v) => top + h - v / tk.at(-1) * h;
-    add('text', { x: 0, y: top - 26, class: 'title' }, title);
+    add('text', { x: 0, y: at, class: 'title' }, title);
     for (const t of tk) {
       add('line', { x1: L, x2: W - R, y1: y(t), y2: y(t), class: t ? 'grid' : 'axis' });
       add('text', { x: L - 6, y: y(t) + 4, 'text-anchor': 'end' }, String(t));
@@ -63,15 +63,26 @@ export function draw(svg, tip, d) {
     return y;
   };
   // Small floors keep drizzle from looking like a storm.
-  const y1 = panel(`Rain and snow each hour (${u.name})`, T1, H1, Math.max(tall * u.per, 1 * u.per));
-  const y2 = panel(`Running total (${u.name})`, T2, H2, Math.max(sum * u.per, 2 * u.per));
+  const y1 = panel(`Rain and snow each hour (${u.name})`, 16, T1, H1, Math.max(tall * u.per, 1 * u.per));
+  const y2 = panel(`Running total (${u.name})`, T2 - 26, T2, H2, Math.max(sum * u.per, 2 * u.per));
 
-  // Days, in the time of the device
-  const end = d.start + n * HOUR, a = new Date(d.start);
+  // Days, and every sixth hour, in the time of the device
+  const end = d.start + n * HOUR, a = new Date(d.start), names = hourLabels(6 * slot);
+  for (let k = 0; ; k++) {
+    const m = new Date(a.getFullYear(), a.getMonth(), a.getDate() + k);
+    if (+m > end) break;
+    for (const h of [0, 6, 12, 18]) {
+      const t = new Date(m.getFullYear(), m.getMonth(), m.getDate(), h), tx = x(+t), name = names(t);
+      if (+t < d.start || +t > end) continue;
+      add('line', { x1: tx, x2: tx, y1: T1 - 6, y2: T1, class: 'axis' });
+      if (h && +t > d.start && +t < end) for (const [top, tall] of [[T1, H1], [T2, H2]]) add('line', { x1: tx, x2: tx, y1: top, y2: top + tall, class: 'hour' });
+      if (name && tx + name.length * 3.5 <= W) add('text', { x: tx, y: T1 - 11, 'text-anchor': 'middle' }, name);
+    }
+  }
   for (let k = 0; ; k++) {
     const m = +new Date(a.getFullYear(), a.getMonth(), a.getDate() + k), next = +new Date(a.getFullYear(), a.getMonth(), a.getDate() + k + 1);
     if (m >= end) break;
-    if (m > d.start) for (const [t, h] of [[T1, H1], [T2, H2]]) add('line', { x1: x(m), x2: x(m), y1: t, y2: t + h + (t === T2 ? 6 : 0), class: 'grid' });
+    if (m > d.start) for (const [t, h] of [[T1, H1], [T2, H2]]) add('line', { x1: x(m), x2: x(m), y1: t, y2: t + h + (t === T2 ? 6 : 0), class: 'day' });
     const x0 = x(Math.max(m, d.start)), x1 = x(Math.min(next, end));
     const day = new Date(m), long = day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), short = day.toLocaleDateString(undefined, { weekday: 'short' });
     const text = x1 - x0 > long.length * 7 + 6 ? long : x1 - x0 > 32 ? short : '';
@@ -140,7 +151,7 @@ export function draw(svg, tip, d) {
   if (d.now > d.start && d.now < end) {
     const nx = x(d.now), anchor = nx > W - 60 ? 'end' : nx < L + 20 ? 'start' : 'middle';
     for (const [t, h] of [[T1, H1], [T2, H2]]) add('line', { class: 'now', x1: nx, x2: nx, y1: t - 4, y2: t + h });
-    add('text', { class: 'nowtext', x: nx, y: T1 - 9, 'text-anchor': anchor }, 'Now');
+    add('text', { class: 'nowtext', x: nx, y: T1 - 27, 'text-anchor': anchor }, 'Now');
   }
 
   // The tracking line, shared by both charts
@@ -203,6 +214,18 @@ export function draw(svg, tip, d) {
     if (to !== undefined) { e.preventDefault(); show(to); }
   };
   return head;
+}
+
+/** Names for the hours 0, 6, 12 and 18 that stand `room` pixels apart: "6 PM", or "6p" where that is too wide.
+ * Where even these do not fit, only midnight and noon are named, or only noon. Returns name(date), '' for none. */
+export function hourLabels(room, locale) {
+  const long = (t) => t.toLocaleTimeString(locale, { hour: 'numeric' });
+  const short = (t) => { const p = new Intl.DateTimeFormat(locale, { hour: 'numeric' }).formatToParts(t), get = (k) => p.find((q) => q.type === k)?.value ?? ''; return get('hour') + (/^[ap]/i.exec(get('dayPeriod'))?.[0].toLowerCase() ?? ''); };
+  for (const step of [6, 12, 24]) for (const name of [long, short]) {
+    const widest = Math.max(...[0, 6, 12, 18].map((h) => name(new Date(2026, 0, 1, h)).length));
+    if (widest * 7 + 5 <= room * step / 6) return (t) => ((t.getHours() + (step === 24 ? 12 : 0)) % step ? '' : name(t));
+  }
+  return () => '';
 }
 
 /** "Thu, Dec 31, 4 PM – 5 PM" for hour k (0 = the first hour after the start). */

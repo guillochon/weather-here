@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { running, scale } from '../site/chart.js';
+import { hourLabels, running, scale } from '../site/chart.js';
 import { dayAhead, fresh, rainRange, candidates, fileUrl, runTime, runId, newestRun } from '../site/lib/noaa.js';
 
 test('the hourly rain is found, not the running total', () => {
@@ -72,4 +72,14 @@ test('a failed request is tried again, then reported', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: ++n < 3 ? 503 : 200 }));
   assert.equal(await newestRun(Date.UTC(2026, 11, 31, 20)), '2026123118');
   assert.equal(n, 3);
+});
+
+test('the names of the hours get shorter, then fewer, where there is less room', () => {
+  const all = (room, locale = 'en-US') => { const f = hourLabels(room, locale); return [0, 6, 12, 18].map((h) => f(new Date(2026, 11, 31, h)).replace(/\s/g, ' ')); };
+  assert.deepEqual(all(60), ['12 AM', '6 AM', '12 PM', '6 PM']);
+  assert.deepEqual(all(28), ['12a', '6a', '12p', '6p']);
+  assert.deepEqual(all(21), ['12 AM', '', '12 PM', '']);
+  assert.deepEqual(all(10), ['', '', '12 PM', '']);
+  assert.deepEqual(all(2), ['', '', '', '']);
+  assert.deepEqual(all(28, 'en-GB'), ['00', '06', '12', '18']);
 });
