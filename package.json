@@ -1,5 +1,5 @@
 {
-  "name": "rain-here",
+  "name": "weather-here",
   "private": true,
   "type": "module",
   "scripts": { "test": "node --test", "tiles": "node scripts/build-tiles.mjs" },
