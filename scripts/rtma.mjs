@@ -1,11 +1,12 @@
-// NOAA's hourly estimate of temperature, wind and gusts: RTMA (Real-Time Mesoscale Analysis), a short forecast
-// corrected with weather stations, on a 2.5 km grid of its own. Each hour is out about 50 minutes after it.
+// NOAA's hourly estimate of temperature, wind, gusts, clouds and visibility: RTMA (Real-Time Mesoscale Analysis), a short forecast
+// corrected with weather stations, and for the clouds satellites, on a 2.5 km grid of its own. Each hour is out about 50 minutes after it.
 import { decode } from '../site/lib/grib2.js';
 import { fromGrid, toGrid, mapView } from '../site/lib/grid.js';
 import { get, pieces, runId } from '../site/lib/noaa.js';
 
 export const RTMA = 'https://noaa-rtma-pds.s3.amazonaws.com';
-const FIELDS = { temperature: ['TMP', '2 m above ground', 'anl'], gust: ['GUST', '10 m above ground', 'anl'], u: ['UGRD', '10 m above ground', 'anl'], v: ['VGRD', '10 m above ground', 'anl'] };
+const FIELDS = { temperature: ['TMP', '2 m above ground', 'anl'], gust: ['GUST', '10 m above ground', 'anl'], u: ['UGRD', '10 m above ground', 'anl'], v: ['VGRD', '10 m above ground', 'anl'],
+  cloud: ['TCDC', 'entire atmosphere (considered as a single layer)', 'anl'], visibility: ['VIS', 'surface', 'anl'] };
 export function rtmaUrl(at) { const id = runId(at); return `${RTMA}/rtma2p5.${id.slice(0, 8)}/rtma2p5.t${id.slice(8)}z.2dvaranl_ndfd.grb2_wexp`; }
 
 /** The newest full hour that is out, `last` (ms) at most. */

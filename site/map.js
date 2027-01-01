@@ -40,6 +40,21 @@ const LAYER = {
     cells: (marks, dark) => (dark ? [...TEAL].reverse() : TEAL),
   },
 };
+const white = { road: ['#ffffff', '#5d5d5d'], darkRoad: ['#c9c9c9', '#191919'] };
+/** Classes with a color each: marks are their lower ends; of(v, unit): the number they are compared with; none: nothing is drawn below the first one. */
+const classes = (marks, unit, [light, dark], of = (v) => v) => ({
+  marks: { in: marks.in ?? marks, mm: marks.mm ?? marks }, unit: { in: unit.in ?? unit, mm: unit.mm ?? unit },
+  shade: (isDark, u, m) => { const r = isDark ? dark : light; return (v) => { const x = of(v, u); let k = -1; while (k < m.length - 1 && x >= m[k + 1]) k++; return k < 0 || r[k] === 'transparent' ? null : r[k]; }; },
+  cells: (m, isDark) => (isDark ? dark : light),
+});
+const GRAYS = ['#e3e5f0', '#c3c7de', '#a1a6c8', '#7f85b1', '#5e6494'], SEEN = ['#4a3416', '#6f5020', '#94702f', '#b8934f', '#d6ba85', '#ecdcc0', 'transparent'], INDEX = ['#3c9a3a', '#f2cf1d', '#ee7a1a', '#d42a2a', '#7a4fc9'];
+Object.assign(LAYER, {
+  cloud: { title: 'Sky covered by clouds', ...classes([10, 30, 50, 70, 90], '%', [GRAYS, ['#33364a', '#50547a', '#747aa6', '#9ca2cb', '#cdd1ec']]) },
+  // The colors everyone uses for it: low, moderate, high, very high, extreme
+  uv: { title: 'UV index', ...white, ...classes([1, 3, 6, 8, 11], '', [INDEX, INDEX], Math.round) },
+  visibility: { title: 'Visibility', ...white, ...classes({ in: [0, 0.25, 0.5, 1, 3, 5, 10], mm: [0, 0.5, 1, 2, 5, 10, 16] }, { in: ' mi', mm: ' km' }, [SEEN, ['#f6e7c8', '#dcc28e', '#b8965a', '#8f7040', '#66502f', '#413626', 'transparent']],
+    (v, u) => (v >= 15.95 ? 99 : u === 'in' ? v * 0.621371 + 0.005 : v + 0.005)) },
+});
 const LINES = ['county', 'state', 'minor', 'main', 'coast', 'country'];
 
 const VERSION = new URL(import.meta.url).search; // ?v=... on the published page, see scripts/stamp.mjs
@@ -168,7 +183,7 @@ function marks(c, d, g, { surface, ink, ink2 }) {
 }
 
 // Returns whether some of the values are missing.
-// d: {view (mapView), half, moving, layer ('temperature' or 'wind', not for rain; values are then degrees C or m/s, NaN where missing), from (of the wind, see arrows),
+// d: {view (mapView), half, moving, layer (one of LAYER, not for rain; values are then degrees C, m/s, %, the UV index or km, NaN where missing), from (of the wind, see arrows),
 // values (mm in box, -1 where missing), snow (the part of it that is snow, or null), box, base (tiles), grid, unit, one}
 export function drawMap(canvas, legend, d) {
   const css = getComputedStyle(canvas), color = (n) => css.getPropertyValue(n).trim();

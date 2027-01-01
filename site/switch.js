@@ -1,4 +1,4 @@
-// The switch between rain, temperature and wind: radio buttons under a pill that slides, can be dragged, and changes color on the way.
+// The switch between rain, temperature, wind and sky: radio buttons under a pill that slides, can be dragged, and changes color on the way.
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** box: the fieldset, with one label for each choice and #thumb, which holds a .scene for each. then(value) is called after a choice,

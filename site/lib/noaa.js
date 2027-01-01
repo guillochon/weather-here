@@ -63,7 +63,8 @@ export async function newestRun(now = Date.now(), after = '') {
 }
 
 // What is read: rain with melted snow; the snow of it, as water; the air temperature, gusts and wind at the end of the hour,
-// the wind along the rows (u) and columns (v) of the grid.
+// the wind along the rows (u) and columns (v) of the grid; how much of the sky is clouded; how far one sees;
+// the sun's light on the ground, and what it would be without clouds; the height of the model's ground.
 const FIELDS = {
   rain: (h) => ['APCP', 'surface', `${h - 1}-${h} hour acc fcst`],
   snow: (h) => ['TSNOWP', 'surface', `${h - 1}-${h} hour acc fcst`],
@@ -71,6 +72,11 @@ const FIELDS = {
   gust: (h) => ['GUST', 'surface', `${h} hour fcst`],
   u: (h) => ['UGRD', '10 m above ground', `${h} hour fcst`],
   v: (h) => ['VGRD', '10 m above ground', `${h} hour fcst`],
+  cloud: (h) => ['TCDC', 'entire atmosphere (considered as a single layer)', `${h} hour fcst`],
+  visibility: (h) => ['VIS', 'surface', `${h} hour fcst`],
+  light: (h) => ['DSWRF', 'surface', `${h} hour fcst`],
+  cloudless: (h) => ['CSDSF', 'surface', `${h} hour fcst`],
+  height: (h) => ['HGT', 'surface', `${h} hour fcst`],
 };
 /** The byte range of a field of hour h (h-1 to h) in an .idx file. */
 export const rainRange = (idx, h, field = 'rain') => pieceRange(idx, FIELDS[field](h), `hour ${h}`, `hourly ${field}`);

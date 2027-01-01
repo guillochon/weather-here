@@ -1,4 +1,4 @@
-// Write the newest whole RRFS run, and the measured rain and estimated temperature and wind of the last three days, as small tiles
+// Write the newest whole RRFS run, and the measured rain and estimated temperature, wind and sky of the last three days, as small tiles
 // into site/data/.
 //   node scripts/build-tiles.mjs [--unless ID] [--run RUN]
 // --unless ID: do nothing when ID (the "id" in latest.json) is still the newest.
@@ -8,11 +8,13 @@ import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { decode } from '../site/lib/grib2.js';
 import { fromGrid, mapView } from '../site/lib/grid.js';
-import { LAYERS, STEPS, MISSED, pack, unpack, windFrom } from '../site/lib/layers.js';
+import { LAYERS, STEPS, CLEAR, MISSED, pack, unpack, windFrom } from '../site/lib/layers.js';
+import { through } from '../site/lib/uv.js';
 import { newestRun, messages, rainMessage, runTime, runId, dayAhead, fresh, HOURS, MEMBERS, MEMBER_HOURS, pool } from '../site/lib/noaa.js';
 import { TILE, STEP, tilePath } from '../site/lib/tiles.js';
 import { measured, measuredSnow, mrmsUrl, MISSING, ALL, UNKNOWN } from './mrms.mjs';
 import { estimate, newestEstimate } from './rtma.mjs';
+import { ozone } from './ozone.mjs';
 
 const zip = promisify(gzip), unzip = promisify(gunzip), HOUR = 3600e3, PAST = 72;
 const arg = (n) => { const k = process.argv.indexOf(n); return k > 0 ? process.argv[k + 1] : ''; };
@@ -207,7 +209,7 @@ if (obsEnd && gaps < PAST) {
   if (first >= 1) await range1('range', range(Math.max(0, MEMBER_HOURS - first + 1)).map((k) => [run, first + k]), forecast.slice(first - 1));
 }
 
-// Temperature and wind. Of the newest forecast the tiles are kept, not the downloads, which are 20 times those of the rain.
+// Temperature, wind and sky. Of the newest forecast the tiles are kept, not the downloads, which are 20 times those of the rain.
 const corners = range(Math.ceil(grid.ny / TILE)).flatMap((ty) => range(Math.ceil(grid.nx / TILE)).map((tx) => [tx, ty]));
 /** slots: whole maps of steps -> all tiles in a row, each with its length before it */
 async function tiled(slots, level) {
@@ -247,6 +249,13 @@ const KINDS = {
       gust[i] = Math.max(speed[i], Math.round(sane(g[i], 0, 150, 'gust') / STEPS.gust)); // at 3 points in 10,000 the model's gust is a little less than its wind
     }
   } },
+  // The forecast says how much light comes through its clouds: nearly all of it through high, thin ones. For the past only their amount is known.
+  sky: { fields: ['cloud', 'visibility', 'light', 'cloudless'], known: ['cloud', 'visibility'], read: ({ values: [c, v, light, full] }, [cloud, far, sun]) => {
+    for (let i = 0; i < c.length; i++) {
+      sun[i] = Math.round(100 * (!light ? through(c[i]) : full[i] < 20 ? 1 : Math.min(1, sane(light[i], 0, 1500, 'light') / full[i])) / STEPS.sun); // W/m2; 20: the sun is at the horizon
+      cloud[i] = Math.round(sane(c[i], -0.01, 100.01, 'cloud') / STEPS.cloud); far[i] = Math.round(Math.min(CLEAR, sane(v[i], 0, 2e5, 'visibility') / 1e3) / STEPS.visibility);
+    }
+  } },
 };
 const empty = (n) => Array.from({ length: n }, () => new Int16Array(grid.nx * grid.ny));
 async function layer(name) {
@@ -282,12 +291,21 @@ const attempt = async (what, fn) => { try { return await fn(); } catch (e) { con
 const nearEnd = await attempt('RTMA', () => newestEstimate(obsEnd ?? Math.floor(Date.now() / HOUR) * HOUR));
 for (const name in KINDS) {
   await attempt(name, () => layer(name)); if (!info[name] || !nearEnd) continue;
-  const end = runId(nearEnd), { fields } = KINDS[name];
-  const near = await attempt(`${name}, past`, () => before(name, `${name}-near-${end}`, nearEnd, (at) => `near-${name}-${runId(at)}`, (at) => estimate(grid, at, fields)));
+  const end = runId(nearEnd), { fields, known = fields } = KINDS[name];
+  const near = await attempt(`${name}, past`, () => before(name, `${name}-near-${end}`, nearEnd, (at) => `near-${name}-${runId(at)}`, (at) => estimate(grid, at, known)));
   if (!near) continue;
   info[name].past = { ...near, end: new Date(nearEnd).toISOString() };
   const said = await attempt(`${name}, day-ahead`, () => before(name, `${name}-said-${end}`, nearEnd, (at) => { const d = dayAhead(at); return `said-${name}-${d.id}-${d.h}`; }, (at) => { const d = dayAhead(at); return forecastOf(d.id, d.h, fields); }));
   if (said) info[name].was = said;
+}
+// For the UV index: the height of the model's ground, and the ozone
+if (info.sky) {
+  const ground = `ground-${run}`, from = info.sky.past ? nearEnd - (PAST - 1) * HOUR : runTime(run);
+  await attempt('Ground', async () => {
+    await put(ground, await keep(ground, async () => { const [q] = empty(1), { values: [z] } = await forecastOf(run, 1, ['height']); for (let i = 0; i < q.length; i++) q[i] = Math.round(sane(z[i], -500, 5000, 'height') / 1e3 / STEPS.height); return tiled([q], 9); }));
+    info.sky.ground = { folder: ground, hours: 1 };
+  });
+  await attempt('Ozone', async () => { const o = await ozone(run, from, runTime(run) + HOURS * HOUR, keep), file = `ozone-${id}.json`; await writeFile(new URL(`data/${file}`, site), JSON.stringify(o)); info.sky.ozone = file; });
 }
 for (const f of await readdir(cache)) if (!used.has(f)) await rm(new URL(f, cache));
 await writeFile(new URL('data/latest.json', site), JSON.stringify(info));

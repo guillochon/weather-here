@@ -1,4 +1,4 @@
-// Temperature and wind: small tiles made by scripts/build-tiles.mjs, read only when one of the two is on show.
+// Temperature, wind and sky: small tiles made by scripts/build-tiles.mjs, read where they are shown.
 // A tile is gzip of whole steps. For each slot (an hour of one quantity) first its first number, 16 bits with sign, little-endian;
 // then, slot after slot, for each row (south to north) and column the difference from the point to the west, or at the
 // start of a row from the point to the south, as 8 bits with sign. That takes half the room of the numbers themselves.
@@ -6,9 +6,11 @@
 import { TILE, tileOf, tilePath } from './tiles.js';
 
 // What each layer holds, slot after slot: all hours of the first quantity, then all of the second...
-export const LAYERS = { temperature: ['temperature'], wind: ['gust', 'speed', 'from'] };
-// The size of a step: degrees C; m/s; m/s; sixteenths of a turn (where the wind comes from, clockwise from north)
-export const STEPS = { temperature: 0.25, gust: 0.5, speed: 0.5, from: 1 };
+export const LAYERS = { temperature: ['temperature'], wind: ['gust', 'speed', 'from'], sky: ['cloud', 'visibility', 'sun'], ground: ['height'] };
+// The size of a step: degrees C; m/s; m/s; sixteenths of a turn (where the wind comes from, clockwise from north);
+// % of the sky; km, up to CLEAR; % of the sun's light that the clouds let through; km above the sea
+export const STEPS = { temperature: 0.25, gust: 0.5, speed: 0.5, from: 1, cloud: 5, visibility: 0.2, sun: 5, height: 0.05 };
+export const CLEAR = 16; // km, 10 miles: RTMA goes no further, and the forecast is cut there
 
 export const MISSED = -32768, GAP = -128;
 

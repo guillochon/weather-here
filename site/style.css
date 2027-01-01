@@ -1,16 +1,17 @@
 :root {
   color-scheme: light dark;
   --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink2: #666; --grid: #e7e7e7; --axis: #c2c2c2;
-  --rain: #257de0; --series: var(--rain); --warm: #d4511a; --windy: #0f857e; --past: #00b894; --snow: #6a2fc4; --border: rgba(11,11,11,.1); --field: #fff; --warn: #fbb315;
+  --rain: #257de0; --series: var(--rain); --warm: #d4511a; --windy: #0f857e; --cloud: #6a6fc4; --past: #00b894; --snow: #6a2fc4; --border: rgba(11,11,11,.1); --field: #fff; --warn: #fbb315;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
-    --rain: #338ced; --series: var(--rain); --warm: #f0824a; --windy: #2bb5ab; --past: #00a888; --snow: #8f3fd0; --border: rgba(255,255,255,.12); --field: #191919;
+    --rain: #338ced; --series: var(--rain); --warm: #f0824a; --windy: #2bb5ab; --cloud: #8288dd; --past: #00a888; --snow: #8f3fd0; --border: rgba(255,255,255,.12); --field: #191919;
   }
 }
 :root[data-layer=temperature] { --series: var(--warm); }
 :root[data-layer=wind] { --series: var(--windy); --past: #b97a00; }
+:root[data-layer=sky] { --series: var(--cloud); }
 @media (prefers-color-scheme: dark) { :root[data-layer=wind] { --past: #c98a12; } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -60,13 +61,14 @@ fieldset span { display: grid; place-items: center; min-width: 44px; color: var(
 fieldset input:checked + span { background: var(--grid); color: var(--ink); font-weight: 600; }
 fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-offset: -3px; }
 
-/* The switch between rain, temperature and wind */
-#layers { --tone: #1f6fd0; position: relative; display: grid; grid-template-columns: repeat(3, 1fr); max-width: 560px; height: 60px; margin: 4px auto 16px; padding: 5px; border: 0; border-radius: 30px; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+/* The switch between rain, temperature, wind and sky */
+#layers { --tone: #1f6fd0; position: relative; display: grid; grid-template-columns: repeat(4, 1fr); max-width: 680px; height: 60px; margin: 4px auto 16px; padding: 5px; border: 0; border-radius: 30px; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
   background: color-mix(in srgb, var(--tone) 13%, var(--surface)); box-shadow: inset 0 1px 4px rgba(0,0,0,.16), 0 8px 26px -10px color-mix(in srgb, var(--tone) 70%, transparent); transition: background .5s, box-shadow .5s; }
 #layers[data-near=temperature] { --tone: #e0541c; }
 #layers[data-near=wind] { --tone: #0f8a83; }
+#layers[data-near=sky] { --tone: #5f66b5; }
 #layers.held { cursor: grabbing; }
-#thumb { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); transition: transform .5s cubic-bezier(.3,1.25,.45,1); }
+#thumb { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 4); transition: transform .5s cubic-bezier(.3,1.25,.45,1); }
 #thumb > div { position: absolute; inset: 0; overflow: hidden; border-radius: 25px; box-shadow: 0 2px 8px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.35); }
 #layers.held #thumb { transition: none; }
 #layers.held #thumb > div { scale: 1.04; }
@@ -75,6 +77,7 @@ fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-
 .scene.rain { background: linear-gradient(120deg, #2b7fe3, #1a57b0 60%, #4a3fb8); }
 .scene.temperature { background: linear-gradient(120deg, #b3264a, #cf4416 55%, #e07a12); opacity: 0; }
 .scene.wind { background: linear-gradient(120deg, #0b6e77, #0e7c72 55%, #2b8a5f); opacity: 0; }
+.scene.sky { background: linear-gradient(120deg, #3f4a8c, #5a63ad 60%, #7a6fb5); opacity: 0; }
 .scene path { fill: none; stroke: #fff; stroke-linecap: round; }
 .scene.rain g { stroke-width: 1.6; opacity: .4; } .scene.rain circle { fill: #fff; }
 .scene.rain g > * { animation: fall 4.2s linear infinite; }
@@ -94,17 +97,21 @@ fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-
 .scene.wind g { animation: sway 9s ease-in-out infinite; }
 @keyframes sway { 0%, to { transform: translateY(-1.5px); } 50% { transform: translateY(1.5px); } }
 @keyframes blow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.scene.sky path { fill: #fff; stroke: none; opacity: .3; animation: pass 64s linear infinite; }
+.scene.sky .c1 { opacity: .2; animation-duration: 90s; animation-delay: -38s; } .scene.sky .c2 { opacity: .26; animation-delay: -32s; } .scene.sky .c3 { opacity: .2; animation-duration: 90s; animation-delay: -83s; }
+@keyframes pass { from { transform: translateX(-90px); } to { transform: translateX(300px); } }
 /* Behind the choices that are not on: the same scenes, faint, on a tint that runs from one color to the next */
-#rest { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; display: grid; grid-template-columns: repeat(3, 1fr); padding: 0 5px; background: linear-gradient(90deg, rgba(43,127,227,.2), rgba(74,63,184,.16) 30%, rgba(207,68,22,.17) 42%, rgba(224,122,18,.2) 62%, rgba(14,124,114,.17) 74%, rgba(43,138,95,.22)); }
+#rest { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; display: grid; grid-template-columns: repeat(4, 1fr); padding: 0 5px; background: linear-gradient(90deg, rgba(43,127,227,.2), rgba(74,63,184,.16) 22%, rgba(207,68,22,.17) 31%, rgba(224,122,18,.2) 46%, rgba(14,124,114,.17) 56%, rgba(43,138,95,.2) 71%, rgba(90,99,173,.18) 82%, rgba(122,111,181,.24)); }
 #rest .scene { position: static; min-width: 0; background: none; opacity: .75; overflow: visible; }
 #rest .rain path { stroke: #2b7fe3; } #rest .rain circle { fill: #2b7fe3; } #rest .wind path { stroke: #0e8c81; }
 #rest .rain { -webkit-mask-image: linear-gradient(90deg, #000 75%, transparent); mask-image: linear-gradient(90deg, #000 75%, transparent); }
-#rest .wind { -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%); mask-image: linear-gradient(90deg, transparent, #000 35%); }
+#rest .wind { -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%, #000 75%, transparent); mask-image: linear-gradient(90deg, transparent, #000 35%, #000 75%, transparent); }
+#rest .sky { -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%); mask-image: linear-gradient(90deg, transparent, #000 30%); } #rest .sky path { fill: #6a72bd; }
 #rest .temperature { opacity: .5; } #rest .temperature > g { transform: translate(266px, 6px) scale(.7); } #rest .sun { fill: #f2a91e; opacity: .6; } #rest .halo { fill: #f2a91e; } #rest .rays path { stroke: #e8960f; } #rest .rays { opacity: .5; }
-@media (prefers-color-scheme: dark) { #rest .rain path { stroke: #7db4f5; } #rest .rain circle { fill: #7db4f5; } #rest .wind path { stroke: #5fd0c4; } }
+@media (prefers-color-scheme: dark) { #rest .rain path { stroke: #7db4f5; } #rest .rain circle { fill: #7db4f5; } #rest .wind path { stroke: #5fd0c4; } #rest .sky path { fill: #a9b0ee; } }
 #layers label { z-index: 1; } #layers input { width: 100%; height: 100%; cursor: inherit; }
 #layers span, #layers input:checked + span { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; background: none; color: color-mix(in srgb, var(--ink) 50%, var(--ink2)); font-size: 15px; font-weight: 600; white-space: nowrap; transition: color .3s; }
-#layers[data-near=rain] [data-layer=rain] span, #layers[data-near=temperature] [data-layer=temperature] span, #layers[data-near=wind] [data-layer=wind] span { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+#layers[data-near=rain] [data-layer=rain] span, #layers[data-near=temperature] [data-layer=temperature] span, #layers[data-near=wind] [data-layer=wind] span, #layers[data-near=sky] [data-layer=sky] span { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
 #layers label:hover span { color: var(--ink); } #layers input:disabled + span { opacity: .4; }
 #layers input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 25px; }
 #layers span svg { flex: none; transition: transform .4s cubic-bezier(.3,1.6,.5,1); }
@@ -161,7 +168,7 @@ svg#svg:focus:not(:focus-visible) { outline: none; }
 #svg .line.second { stroke: var(--ink2); stroke-width: 1.5; } #svg .area.second { fill: var(--ink2); opacity: .12; } #svg .dot.second, #svg .track .dot.second { fill: var(--ink2); }
 #svg .level { stroke: #3b7fd4; stroke-dasharray: 3 4; } #svg .leveltext { fill: #3b7fd4; }
 #svg .drop { fill: var(--rain); } #svg .flake { fill: var(--snow); }
-#svg .mini { --tone: var(--warm); fill: none; stroke: var(--tone); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; } #svg .mini.wind { --tone: var(--windy); } #svg .mini.fill { fill: var(--tone); stroke: none; opacity: .12; }
+#svg .mini { --tone: var(--warm); fill: none; stroke: var(--tone); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; } #svg .mini.wind { --tone: var(--windy); } #svg .mini.sky { --tone: var(--cloud); } #svg .mini.fill { fill: var(--tone); stroke: none; opacity: .12; } #svg .mini.fill.sky { opacity: .28; }
 #svg .vane { fill: none; stroke: var(--ink2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #svg .line.past { stroke: var(--past); }
 #svg .band { fill: var(--series); opacity: .28; stroke: none; }

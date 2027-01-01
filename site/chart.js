@@ -49,7 +49,7 @@ export const pieces = (v, a, b) => { const out = []; let now = null; for (let k 
 /** Where the mini charts go: [top, height] of each, under a chart that ends at `foot`. */
 export const miniRows = (minis, foot, small) => minis.map((_, q) => { const h = small ? 30 : 38; return [foot + 34 + q * (h + 32), h]; });
 /** Mini charts of what the page is not about, each in its own color, whatever page it is on.
- * minis: [{kind: 'rain' | 'temperature' | 'wind', title, rain, snow (mm | null), or values (null where missing, or null while they are on the way), lo, hi, split (see drawLines), level}] */
+ * minis: [{kind: 'rain' | 'temperature' | 'wind' | 'sky', title, rain, snow (mm | null), or values (null where missing, or null while they are on the way), lo, hi, split (see drawLines), level}] */
 export function drawMinis(add, minis, rows, { L, R, W, n, slot }) {
   minis.forEach((m, q) => {
     const [T, H] = rows[q], foot = T + H;

@@ -2,7 +2,7 @@
 
 **<https://guillochon.github.io/weather-here/>**
 
-A page that shows the rain and snow at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. It shows temperature and wind in the same way. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges; the past temperature and wind are from NOAA's RTMA (Real-Time Mesoscale Analysis), an estimate from weather stations.
+A page that shows the rain and snow at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. It shows temperature, wind and the sky (clouds, UV index and visibility) in the same way. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges; the past temperature, wind, clouds and visibility are from NOAA's RTMA (Real-Time Mesoscale Analysis), an estimate from weather stations and satellites.
 
 This is not an official forecast. It is one model's raw output. For forecasts and warnings, go to the [National Weather Service](https://www.weather.gov/).
 
@@ -34,9 +34,13 @@ The price is that the page depends on the schedule. If a newer whole run is due 
 
 The map shows the rain within about 75 km (150 km when zoomed out), for the past three days, for what is still to come, for each hour, or adding up, drawn from the same tiles. The play button steps through the hours, and one tracking line moves through both charts with the map. Clicking or dragging on a chart moves the line there. Dragging the map moves the place, and the charts follow from the tiles already loaded; the wheel or a pinch zooms, and scrolling sideways moves the map.
 
-The switch at the top changes the page from rain to temperature or wind. Both come from the same files of the main forecast: the air at 2 m (`TMP`), the wind at 10 m (`UGRD`, `VGRD`) and the gusts (`GUST`), at each full hour. They have no range. The wind in the files is along the rows and columns of the grid; `scripts/build-tiles.mjs` turns it to true north. Temperature is kept in steps of 0.25 °C, wind and gusts in steps of 0.5 m/s, and the direction in sixteenths of a turn. These fields are far less smooth than rain: about 500 MB are read for each run, and the finished tiles (45 MB and 110 MB) are kept in the Action's cache instead of the downloads. The other two are also shown as mini charts under each page's own. The browser loads the tile of the place at once, and those around it, for the map, only when one of the two is chosen: about 60 kB and 140 kB for a tile. If they cannot be made, the rain is published without them and the switch does not offer them.
+The switch at the top changes the page from rain to temperature, wind or sky. Temperature and wind come from the same files of the main forecast: the air at 2 m (`TMP`), the wind at 10 m (`UGRD`, `VGRD`) and the gusts (`GUST`), at each full hour. They have no range. The wind in the files is along the rows and columns of the grid; `scripts/build-tiles.mjs` turns it to true north. Temperature is kept in steps of 0.25 °C, wind and gusts in steps of 0.5 m/s, and the direction in sixteenths of a turn. These fields are far less smooth than rain: about 500 MB are read for each run, and the finished tiles (45 MB and 110 MB) are kept in the Action's cache instead of the downloads. The others are also shown as mini charts under each page's own, of the sky only the clouds. The browser loads the tile of the place at once, and those around it, for the map, only when it is chosen: about 60 kB and 140 kB for a tile. If they cannot be made, the rain is published without them and the switch does not offer them.
 
-Their past three days are from RTMA, in the open bucket `noaa-rtma-pds`: every hour a short forecast is corrected with weather stations, on a 2.5 km grid. It is out about 50 minutes after the hour, so it ends an hour or so before the measured rain does. `scripts/rtma.mjs` takes the nearest RTMA point for each forecast point; the far northeast corner of the map, at sea, is outside RTMA and stays empty. What had been forecast a day ahead for those hours comes from the older runs, chosen as for the rain. About 23 MB are read for each new hour and 150 MB for each new run. The estimates and the forecast are two products, so the line is broken between them and can jump. The two sets of past tiles are about as large as those of the forecast; the whole site is then about 500 MB, half of what GitHub Pages allows.
+Their past three days are from RTMA, in the open bucket `noaa-rtma-pds`: every hour a short forecast is corrected with weather stations, on a 2.5 km grid. It is out about 50 minutes after the hour, so it ends an hour or so before the measured rain does. `scripts/rtma.mjs` takes the nearest RTMA point for each forecast point; the far northeast corner of the map, at sea, is outside RTMA and stays empty. What had been forecast a day ahead for those hours comes from the older runs, chosen as for the rain. About 23 MB are read for each new hour and 150 MB for each new run. The estimates and the forecast are two products, so the line is broken between them and can jump. The two sets of past tiles are about as large as those of the forecast; the whole site, with the sky, is about 700 MB of the 1 GB that GitHub Pages allows.
+
+The sky page shows the share of the sky that is clouded (`TCDC`) and the visibility (`VIS`), from the same files, and for the past from RTMA. Clouds are kept in steps of 5%, visibility in steps of 0.2 km up to 16 km, where RTMA ends. The model counts thin high clouds in full, while RTMA, whose clouds come mostly from satellites, often does not, so that the two can be far apart.
+
+No UV index is in these files, so the page works it out (`site/lib/uv.js`), along the lines of the [Weather Service's method](https://www.epa.gov/sunsafety/calculating-uv-index-0). Under a clear sky it is 12.5 x (sine of the sun's height)^2.42 x (ozone / 300)^-1.23 (Madronich 2007, *Photochemistry and Photobiology* 83, 1537), and 6% more for each km of height. The ozone is from NOAA's global forecast (GFS, in `noaa-gfs-bdp-pds`), every 6 hours and 2 degrees; the height is that of the model's ground. Clouds then weaken it. For the forecasts that is the model's sunlight on the ground (`DSWRF`) divided by what it would be without clouds (`CSDSF`). RTMA has no sunlight, so for the past the Weather Service's numbers are used: scattered clouds let 89% through, broken 73%, overcast 31%. That is too little under thin high clouds: where the forecast had only those, 87% or more of the light came through at nine points in ten on Jan 1, 2027. Haze, snow on the ground and gaps in the clouds are left out. The thin line shows the index for a clear sky.
 
 Roads, coasts, borders and towns are in `site/base/`, cut into the same tiles, so no map service is used. `scripts/build-basemap.mjs` makes them from the US Census Bureau's TIGER/Line primary and secondary roads (2024) and county boundaries (2023), and from [Natural Earth](https://www.naturalearthdata.com/) for Canada, Mexico and the lakes; these are in the public domain. The coastline is from [OpenStreetMap](https://www.openstreetmap.org/copyright), prepared by [osmdata.openstreetmap.de](https://osmdata.openstreetmap.de/), because the Census outlines treat bays such as San Diego Bay as land. It is simplified, without piers and narrow slips, and stays under the [ODbL](https://opendatacommons.org/licenses/odbl/). Towns are from [GeoNames](https://www.geonames.org/) (CC BY 4.0).
 
@@ -46,7 +50,7 @@ The address field uses [Photon](https://photon.komoot.io/), a free service by ko
 
 The browser is asked for a location only when the crosshair button is pressed. The position stays in the browser and is not stored. The page requests the few tiles around the place from GitHub Pages, so that server can tell roughly where was looked at, to within some tens of kilometers. Reading directly from NOAA does not tell NOAA the place. Text typed into the address field goes to Photon, in Germany, while it is typed; the page sends nothing else there, not even the current place.
 
-`&temperature` or `&wind` at the end of the link opens the page with that on show. An address or coordinates that are entered, or a place the map is dragged to, go into the page's link after the `#`, such as `#32.72,-117.16`, so that a place can be bookmarked. Browsers do not send that part to a server. A position from the device goes there only if Show is pressed afterwards, even if the map is dragged from it.
+`&temperature`, `&wind` or `&sky` at the end of the link opens the page with that on show. An address or coordinates that are entered, or a place the map is dragged to, go into the page's link after the `#`, such as `#32.72,-117.16`, so that a place can be bookmarked. Browsers do not send that part to a server. A position from the device goes there only if Show is pressed afterwards, even if the map is dragged from it.
 
 ## Accuracy
 
@@ -60,6 +64,8 @@ The browser is asked for a location only when the crosshair button is pressed. T
 - `scripts/compare_snow.py` checks the snow against eccodes at every point of the map, for some hours of each kind. That shows it is worked out as described, not that the split of the measured rain is right.
 - `scripts/compare_more.py` checks temperature, wind and gusts against eccodes at every point of the map for four hours. It works out true north from the latitudes and longitudes eccodes gives, not from the page's own projection.
 - `scripts/compare_before.py` does the same for the past temperature and wind and their day-ahead forecasts, at 400 points and four hours, and looks for the nearest RTMA point itself.
+- `scripts/compare_sky.py` checks clouds, visibility, the light they let through, the height of the ground and the ozone against eccodes at 300 points.
+- The UV index agrees to within half a point with the Weather Service's bulletin for Jan 1, 2027 at Miami, Phoenix and Denver, for a clear sky. It has not been checked in summer.
 - RTMA is an estimate too: good near weather stations, less sure in the mountains, where they are few.
 - MRMS is an estimate. It is less sure where mountains block the radars, and the far corners of the map are out of reach (gray).
 - The amounts include melted snow, and the range of six forecasts is of rain and snow together.
@@ -68,7 +74,7 @@ The browser is asked for a location only when the crosshair button is pressed. T
 
 ```
 npm test
-npm run tiles                       # downloads about 3 GB the first time, writes site/data/
+npm run tiles                       # downloads about 5 GB the first time, writes site/data/
 python -m http.server -d site 8000
 python scripts/compare.py           # needs: pip install eccodes numpy
 python scripts/compare_past.py
@@ -76,6 +82,7 @@ python scripts/compare_was.py
 python scripts/compare_snow.py
 python scripts/compare_more.py
 python scripts/compare_before.py
+python scripts/compare_sky.py
 python scripts/compare_range.py        # uses what npm run tiles left in cache/
 ```
 

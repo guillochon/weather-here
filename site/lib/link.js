@@ -1,7 +1,7 @@
 // The place in the page's link, and what is shown there if it is not the rain, after the #: that part is never sent to a server.
 //   #32.7174,-117.1634,202%20C%20Street&wind
-const LAYER = /[#&](temperature|wind)$/;
-/** 'rain', 'temperature' or 'wind' */
+const LAYER = /[#&](temperature|wind|sky)$/;
+/** 'rain', 'temperature', 'wind' or 'sky' */
 export const layerOf = (hash) => LAYER.exec(hash)?.[1] ?? 'rain';
 /** The same link with another layer. */
 export function withLayer(hash, layer) { const h = hash.replace(LAYER, ''); return layer === 'rain' ? h : `${h.length > 1 ? `${h}&` : '#'}${layer}`; }
