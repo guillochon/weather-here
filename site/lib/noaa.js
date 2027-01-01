@@ -73,24 +73,28 @@ const FIELDS = {
   v: (h) => ['VGRD', '10 m above ground', `${h} hour fcst`],
 };
 /** The byte range of a field of hour h (h-1 to h) in an .idx file. */
-export function rainRange(idx, h, field = 'rain') {
+export const rainRange = (idx, h, field = 'rain') => pieceRange(idx, FIELDS[field](h), `hour ${h}`, `hourly ${field}`);
+/** want: [name, level, time] as in the index. */
+function pieceRange(idx, want, what, name = want.join(', ')) {
   const rows = idx.trim().split('\n').map((l) => l.split(':'));
-  const want = FIELDS[field](h).join(), k = rows.findIndex((r) => r.slice(3, 6).join() === want);
-  if (k < 0) throw new Error(`No hourly ${field} in the index for hour ${h}`);
+  const k = rows.findIndex((r) => r.slice(3, 6).join() === want.join());
+  if (k < 0) throw new Error(`No ${name} in the index for ${what}`);
   const start = +rows[k][1], next = rows.slice(k + 1).find((r) => +r[1] > start);
   return { start, end: next ? +next[1] - 1 : '' };
 }
 
 /** The GRIB2 messages with some fields of hour h. */
-export async function messages(id, h, fields, member = 0) {
-  const url = fileUrl(id, h, member), i = await get(url + '.idx');
-  if (!i.ok) throw new Error(`Hour ${h} is not there`);
+export const messages = (id, h, fields, member = 0) => pieces(fileUrl(id, h, member), fields.map((f) => FIELDS[f](h)), `hour ${h}`);
+/** Some messages of a GRIB2 file with an index beside it. what: its name in errors. */
+export async function pieces(url, wants, what) {
+  const i = await get(url + '.idx');
+  if (!i.ok) throw new Error(`${what} is not there`);
   const idx = await i.text();
-  return Promise.all(fields.map(async (field) => {
-    const { start, end } = rainRange(idx, h, field);
+  return Promise.all(wants.map(async (want) => {
+    const { start, end } = pieceRange(idx, want, what);
     for (let k = 1; ; k++) {
       const r = await get(url, { headers: { Range: `bytes=${start}-${end}` } });
-      if (r.status !== 206) throw new Error(`Hour ${h}: no byte range (${r.status})`);
+      if (r.status !== 206) throw new Error(`${what}: no byte range (${r.status})`);
       try { return new Uint8Array(await r.arrayBuffer()); } catch (e) { if (k >= 3) throw e; } // broken off on the way
     }
   }));

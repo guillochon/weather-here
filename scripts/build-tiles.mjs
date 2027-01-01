@@ -1,4 +1,4 @@
-// Write the newest whole RRFS run, and the measured rain of the last three days, as small tiles
+// Write the newest whole RRFS run, and the measured rain and estimated temperature and wind of the last three days, as small tiles
 // into site/data/.
 //   node scripts/build-tiles.mjs [--unless ID] [--run RUN]
 // --unless ID: do nothing when ID (the "id" in latest.json) is still the newest.
@@ -8,10 +8,11 @@ import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { decode } from '../site/lib/grib2.js';
 import { fromGrid, mapView } from '../site/lib/grid.js';
-import { LAYERS, STEPS, pack, windFrom } from '../site/lib/layers.js';
+import { LAYERS, STEPS, MISSED, pack, unpack, windFrom } from '../site/lib/layers.js';
 import { newestRun, messages, rainMessage, runTime, runId, dayAhead, fresh, HOURS, MEMBERS, MEMBER_HOURS, pool } from '../site/lib/noaa.js';
 import { TILE, STEP, tilePath } from '../site/lib/tiles.js';
 import { measured, measuredSnow, mrmsUrl, MISSING, ALL, UNKNOWN } from './mrms.mjs';
+import { estimate, newestEstimate } from './rtma.mjs';
 
 const zip = promisify(gzip), unzip = promisify(gunzip), HOUR = 3600e3, PAST = 72;
 const arg = (n) => { const k = process.argv.indexOf(n); return k > 0 ? process.argv[k + 1] : ''; };
@@ -206,48 +207,87 @@ if (obsEnd && gaps < PAST) {
   if (first >= 1) await range1('range', range(Math.max(0, MEMBER_HOURS - first + 1)).map((k) => [run, first + k]), forecast.slice(first - 1));
 }
 
-// Temperature and wind. Their tiles are kept whole, not the downloads, which are 20 times those of the rain.
+// Temperature and wind. Of the newest forecast the tiles are kept, not the downloads, which are 20 times those of the rain.
 const corners = range(Math.ceil(grid.ny / TILE)).flatMap((ty) => range(Math.ceil(grid.nx / TILE)).map((tx) => [tx, ty]));
-async function layer(name, fields, read) {
-  const folder = `${name}-${run}`, what = LAYERS[name], size = grid.nx * grid.ny;
-  const all = await keep(folder, async () => {
-    const slots = Array.from({ length: what.length * HOURS }, () => new Int16Array(size));
-    await pool(range(HOURS), 4, async (k) => {
-      const got = (await messages(run, k + 1, fields)).map((m) => decode(m));
-      if (got.some((d) => JSON.stringify(d.grid) !== JSON.stringify(grid))) throw new Error(`hour ${k + 1} has another grid`);
-      read(got.map((d) => d.values), what.map((_, q) => slots[q * HOURS + k]));
-    });
-    const out = new Array(corners.length);
-    await pool(corners.keys(), 8, async (q) => {
-      const [tx, ty] = corners[q], w = Math.min(TILE, grid.nx - tx * TILE), h = Math.min(TILE, grid.ny - ty * TILE);
-      const z = await zip(pack(slots.map((s) => { const t = new Int16Array(w * h); for (let j = 0; j < h; j++) { const a = (ty * TILE + j) * grid.nx + tx * TILE; t.set(s.subarray(a, a + w), j * w); } return t; }), w, h), { level: 9 });
-      const n = Buffer.alloc(4); n.writeUInt32LE(z.length); out[q] = Buffer.concat([n, z]);
-    });
-    return Buffer.concat(out);
+/** slots: whole maps of steps -> all tiles in a row, each with its length before it */
+async function tiled(slots, level) {
+  const out = new Array(corners.length);
+  await pool(corners.keys(), 8, async (q) => {
+    const [tx, ty] = corners[q], w = Math.min(TILE, grid.nx - tx * TILE), h = Math.min(TILE, grid.ny - ty * TILE);
+    const z = await zip(pack(slots.map((s) => { const t = new Int16Array(w * h); for (let j = 0; j < h; j++) { const a = (ty * TILE + j) * grid.nx + tx * TILE; t.set(s.subarray(a, a + w), j * w); } return t; }), w, h), { level });
+    const n = Buffer.alloc(4); n.writeUInt32LE(z.length); out[q] = Buffer.concat([n, z]);
   });
+  return Buffer.concat(out);
+}
+async function put(folder, all) {
   await mkdir(new URL(`data/${folder}/`, site), { recursive: true });
   let o = 0, big = 0;
   for (const [tx, ty] of corners) { const n = all.readUInt32LE(o); await writeFile(new URL(tilePath(folder, tx, ty), site), all.subarray(o + 4, o += 4 + n)); big = Math.max(big, n); }
-  info[name] = { folder, run, hours: HOURS };
   console.log(`${folder}: ${corners.length} tiles, ${(all.length / 1e6).toFixed(1)} MB, biggest ${(big / 1e3).toFixed(0)} kB`);
 }
-const sane = (x, lo, hi, what) => { if (!(x >= lo && x <= hi)) throw new Error(`Impossible ${what}, ${x}`); return x; };
 const east = { cos: null, sin: null }; // of every grid point, for the wind
 function turns() {
+  if (east.sin) return east;
   east.cos = new Float32Array(grid.nx * grid.ny); east.sin = new Float32Array(east.cos.length);
   for (let j = 0, i = 0; j < grid.ny; j++) for (let x = 0; x < grid.nx; x++, i++) { const p = fromGrid(grid, x, j), m = mapView(grid, p.lat, p.lon, 1); east.cos[i] = m.cos; east.sin[i] = m.sin; }
+  return east;
 }
-// The page must not wait for these either.
-for (const [name, fields, read] of [
-  ['temperature', ['temperature'], ([t], [q]) => { for (let i = 0; i < t.length; i++) q[i] = Math.round(sane(t[i] - 273.15, -90, 70, 'temperature') / STEPS.temperature); }],
-  ['wind', ['gust', 'u', 'v'], ([g, u, v], [gust, speed, from]) => {
-    if (!east.sin) turns();
+/** Some fields of hour h of a run, as estimate() gives them. */
+async function forecastOf(from, h, fields) {
+  const got = (await messages(from, h, fields)).map((m) => decode(m));
+  if (got.some((d) => JSON.stringify(d.grid) !== JSON.stringify(grid))) throw new Error(`${from} hour ${h} has another grid`);
+  return { values: got.map((d) => d.values), ...(fields.includes('u') ? turns() : {}) };
+}
+const sane = (x, lo, hi, what) => { if (!(x >= lo && x <= hi)) throw new Error(`Impossible ${what}, ${x}`); return x; };
+const KINDS = {
+  temperature: { fields: ['temperature'], read: ({ values: [t] }, [q]) => { for (let i = 0; i < t.length; i++) q[i] = Math.round(sane(t[i] - 273.15, -90, 70, 'temperature') / STEPS.temperature); } },
+  wind: { fields: ['gust', 'u', 'v'], read: ({ values: [g, u, v], cos, sin }, [gust, speed, from]) => {
     for (let i = 0; i < g.length; i++) {
-      speed[i] = Math.round(sane(Math.hypot(u[i], v[i]), 0, 120, 'wind') / STEPS.speed); from[i] = windFrom(u[i], v[i], east.cos[i], east.sin[i]);
+      speed[i] = Math.round(sane(Math.hypot(u[i], v[i]), 0, 120, 'wind') / STEPS.speed); from[i] = windFrom(u[i], v[i], cos[i], sin[i]);
       gust[i] = Math.max(speed[i], Math.round(sane(g[i], 0, 150, 'gust') / STEPS.gust)); // at 3 points in 10,000 the model's gust is a little less than its wind
     }
-  }]]) {
-  try { await layer(name, fields, read); } catch (e) { console.warn(`::warning::${name}: ${e.message}`); }
+  } },
+};
+const empty = (n) => Array.from({ length: n }, () => new Int16Array(grid.nx * grid.ny));
+async function layer(name) {
+  const folder = `${name}-${run}`, what = LAYERS[name], { fields, read } = KINDS[name];
+  await put(folder, await keep(folder, async () => {
+    const slots = empty(what.length * HOURS);
+    await pool(range(HOURS), 4, async (k) => read(await forecastOf(run, k + 1, fields), what.map((_, q) => slots[q * HOURS + k])));
+    return tiled(slots, 9);
+  }));
+  info[name] = { folder, run, hours: HOURS };
+}
+/** The PAST hours up to `end`: get(ms) gives the fields of one. Each hour is kept in the cache by its own name; the tiles change every hour. */
+async function before(name, folder, end, file, get) {
+  const what = LAYERS[name], n = what.length, slots = empty(n * PAST); let gone = 0;
+  await pool(range(PAST), 4, async (k) => {
+    const at = end - (PAST - 1 - k) * HOUR, mine = what.map((_, q) => slots[q * PAST + k]);
+    try {
+      const b = await keep(file(at), async () => {
+        const got = await get(at), out = empty(n); KINDS[name].read(got, out);
+        if (got.outside) for (const q of out) for (let i = 0; i < q.length; i++) if (got.outside[i]) q[i] = MISSED;
+        return bytes(pack(out, grid.nx, grid.ny));
+      });
+      const all = unpack(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), n, grid.nx, grid.ny), size = grid.nx * grid.ny;
+      mine.forEach((s, q) => s.set(all.subarray(q * size, (q + 1) * size)));
+    } catch (e) { gone++; for (const s of mine) s.fill(MISSED); console.warn(`::warning::${file(at)}: ${e.message}`); }
+  });
+  if (gone === PAST) return null;
+  await put(folder, await tiled(slots, 6));
+  return { folder, hours: PAST };
+}
+// The page must not wait for these either.
+const attempt = async (what, fn) => { try { return await fn(); } catch (e) { console.warn(`::warning::${what}: ${e.message}`); return null; } };
+const nearEnd = await attempt('RTMA', () => newestEstimate(obsEnd ?? Math.floor(Date.now() / HOUR) * HOUR));
+for (const name in KINDS) {
+  await attempt(name, () => layer(name)); if (!info[name] || !nearEnd) continue;
+  const end = runId(nearEnd), { fields } = KINDS[name];
+  const near = await attempt(`${name}, past`, () => before(name, `${name}-near-${end}`, nearEnd, (at) => `near-${name}-${runId(at)}`, (at) => estimate(grid, at, fields)));
+  if (!near) continue;
+  info[name].past = { ...near, end: new Date(nearEnd).toISOString() };
+  const said = await attempt(`${name}, day-ahead`, () => before(name, `${name}-said-${end}`, nearEnd, (at) => { const d = dayAhead(at); return `said-${name}-${d.id}-${d.h}`; }, (at) => { const d = dayAhead(at); return forecastOf(d.id, d.h, fields); }));
+  if (said) info[name].was = said;
 }
 for (const f of await readdir(cache)) if (!used.has(f)) await rm(new URL(f, cache));
 await writeFile(new URL('data/latest.json', site), JSON.stringify(info));

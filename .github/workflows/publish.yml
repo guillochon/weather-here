@@ -22,7 +22,7 @@ jobs:
     concurrency: # not for the whole workflow: the wait of "next" must not hold up a push
       group: pages
       cancel-in-progress: false
-    timeout-minutes: 15
+    timeout-minutes: 25 # with an empty cache about 3 GB are read
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}

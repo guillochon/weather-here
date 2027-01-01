@@ -67,7 +67,7 @@ function outside() {
 }
 
 async function load(moved = false) {
-  for (const l in MORE) if (info?.[l]) info[l].failed = false; // try again
+  for (const l in MORE) for (const set of [info?.[l], info?.[l]?.past, info?.[l]?.was]) if (set) set.failed = false; // try again
   if (!moved) { peak = {}; peaks = {}; } // another place: fit the charts to it
   const id = ++token, place = readPlace();
   if (!place) { status('Latitude must be between -90 and 90, and longitude between -180 and 180.', true); return; }
@@ -226,8 +226,14 @@ function field(a, b, name) {
 const mode = () => (layer === 'rain' ? document.querySelector('#mode input:checked').value : shows[layer]);
 const setMode = (m) => { document.querySelector(`${layer === 'rain' ? '#mode' : '#mode2'} input[value=${m}]`).checked = true; if (layer !== 'rain') shows[layer] = m; };
 const byHour = () => ['hour', 'sofar', 'gust', 'speed'].includes(mode()); // the modes that follow the player
-/** The hours of the chart and the player. For temperature and wind the value of an hour is that at its end. */
-const axis = () => (layer === 'rain' ? { start: shown.start, n: shown.rain.length } : { start: runTime(info.run), n: info.hours });
+/** The hours of the chart and the player. For temperature and wind the value of an hour is that at its end;
+ * those before `split` are estimates, and the forecast begins at hour `shift`. */
+function axis() {
+  if (layer === 'rain') return { start: shown.start, n: shown.rain.length };
+  const ran = runTime(info.run), past = before(), start = past ? Date.parse(past.end) - past.hours * HOUR : ran, shift = (ran - start) / HOUR;
+  return { start, n: shift + info.hours, split: past ? past.hours : 0, shift };
+}
+const before = () => { const p = info?.[layer]?.past; return p && !p.failed ? p : null; };
 
 // Everything that follows the chosen hour: the tracking line, the text beside the player and the map
 function renderHour() {
@@ -273,28 +279,40 @@ let due = 0, again = 0;
 function arrived(e) {
   if (e?.status === 404 && Date.now() - again > 60e3) { again = Date.now(); info = null; load(true); return; } // a newer one was published since
   if (e) for (const l in MORE) if (info?.[l]) info[l].failed = true;
+  soonRender();
+}
+/** The same for a tile of the past hours, which the page can do without. */
+const arrivedOf = (set) => (e) => { if (e && e.status !== 404) { set.failed = true; soonRender(); } else arrived(e); };
+function soonRender() {
   due ||= requestAnimationFrame(() => { due = 0; if (shown && layer !== 'rain') render(); });
 }
-/** Their values at the place, in the unit on show, or null while they are on the way. */
+/** Their values at the place, for all hours of axis(), in the unit on show, or null while they are on the way.
+ * was, wasSecond: what had been forecast for the past ones, a day ahead; null when it is not there. */
 function series() {
   const set = info?.[layer]; if (!set || set.failed || !shown) return null;
-  const { of } = MORE[layer][unit], get = (what) => seriesNow(shown.grid, set, layer, what, shown.point, arrived), a = get(layer === 'wind' ? 'gust' : 'temperature');
-  return a && { main: a.map(of), second: layer === 'wind' ? get('speed').map(of) : null, from: layer === 'wind' ? get('from') : null };
+  const wind = layer === 'wind', { of } = MORE[layer][unit], past = before(), first = wind ? 'gust' : 'temperature', { n, split, shift } = axis(), same = (x) => x;
+  const at = (s, what, then) => seriesNow(shown.grid, s, layer, what, shown.point, then), ahead = at(set, first, arrived), near = past && at(past, first, arrivedOf(past));
+  if (!ahead || (past && !near)) return null;
+  const row = (what, f) => { const a = past && at(past, what, arrivedOf(past)), b = at(set, what, arrived); return Array.from({ length: n }, (_, k) => { const v = k < split ? a[k] : b[k - shift] ?? null; return v === null ? null : f(v); }); };
+  const old = past && set.was && !set.was.failed ? set.was : null, then = (what) => at(old, what, arrivedOf(old))?.map((v) => (v === null ? null : of(v))) ?? null;
+  return { main: row(first, of), second: wind ? row('speed', of) : null, from: wind ? row('from', same) : null, was: old && then(first), wasSecond: old && wind ? then('speed') : null };
 }
 /** The value nearest to now, from 0. */
 const soonest = ({ start, n }) => Math.max(0, Math.min(n - 1, Math.round((Date.now() - start) / HOUR) - 1));
-const ends = (v, from, to, sign) => { let b = from; for (let k = from; k < to; k++) if (sign * v[k] > sign * v[b]) b = k; return b; };
+const ends = (v, from, to, sign) => { let b = from; for (let k = from; k < to; k++) if (v[k] !== null && (v[b] === null || sign * v[k] > sign * v[b])) b = k; return b; };
 
 function renderLayer() {
-  const s = series(), a = axis(), { start, n } = a, u = MORE[layer][unit], now = Date.now(), wind = layer === 'wind', rainUnit = UNITS[unit];
-  $('run').textContent = `Forecast started ${when(start, { timeZoneName: 'short' })} (${new Date(start).getUTCHours().toString().padStart(2, '0')} UTC). Not measured: the model’s own ${wind ? 'wind' : 'temperature'} at each full hour. Model point ${shown.point.km.toFixed(1)} km from here.`;
+  const s = series(), a = axis(), { start, n, split } = a, u = MORE[layer][unit], now = Date.now(), wind = layer === 'wind', rainUnit = UNITS[unit], ran = runTime(info.run), { was: had } = info[layer];
+  $('run').textContent = `Forecast started ${when(ran, { timeZoneName: 'short' })} (${new Date(ran).getUTCHours().toString().padStart(2, '0')} UTC). ${split ? `Past hours estimated from weather stations, up to ${when(start + split * HOUR)}.` : `The past ${wind ? 'wind' : 'temperature'} could not be loaded.`} Model point ${shown.point.km.toFixed(1)} km from here.`;
   $('hour').max = n; $('hour').value = (hourAt === null ? nowHour() : Math.max(0, Math.min(n - 1, Math.round((hourAt - start) / HOUR)))) + 1; // the chosen time stays as it is, for the rain
   if (hourAt === null) hourAt = start + ($('hour').value - 1) * HOUR;
   const card = (k, ...text) => ['a', 'b', 'c'].forEach((c, q) => { $(c + k).textContent = text[q]; });
+  $('nearkey').hidden = $('before').hidden = !split; $('saidkey').hidden = $('source').hidden = $('then').hidden = !split || !had || had.failed;
   const i = soonest(a), over = now > start + n * HOUR, at = (k) => instant(start, k), day = Math.min(n, i + 25);
   $('result').classList.toggle('wait', !s);
   if (!s) {
     for (const [k, name] of (wind ? ['Wind now', 'Strongest gust', 'Strongest wind'] : ['Now', 'High, next 24 hours', 'Low, next 24 hours']).entries()) card(k, name, '–', '');
+    $('before').hidden = true;
     renderHour(); return;
   }
   const other = MORE[layer][unit === 'in' ? 'mm' : 'in'], back = (x) => (wind ? x / (unit === 'in' ? 2.23694 : 3.6) : unit === 'in' ? (x - 32) / 1.8 : x);
@@ -306,56 +324,77 @@ function renderLayer() {
     card(1, 'Strongest gust', '', at(g)); amount('b1', s.main[g]); card(2, 'Strongest wind', '', `${at(w)}, from the ${POINTS[s.from[w]]}`); amount('b2', s.second[w]);
   } else {
     const h = ends(s.main, i, day, 1), l = ends(s.main, i, day, -1);
-    card(0, over ? 'This forecast has ended' : 'Now', '', `forecast for ${at(i)}`); amount('b0', s.main[i]);
+    card(0, over ? 'This forecast has ended' : 'Now', '', `${i < split ? 'estimated' : 'forecast'} for ${at(i)}`); amount('b0', s.main[i]);
     card(1, 'High, next 24 hours', '', at(h)); amount('b1', s.main[h]); card(2, 'Low, next 24 hours', '', at(l)); amount('b2', s.main[l]);
+  }
+  if (split) {
+    const off = s.was && s.was.flatMap((x, k) => (x === null || s.main[k] === null ? [] : Math.abs(x - s.main[k]))), mean = off?.length >= 24 ? (off.reduce((p, x) => p + x, 0) / off.length).toFixed(1) : null;
+    const g = ends(s.main, 0, split, 1), day = Math.max(0, split - 24), known = s.main.slice(day, split).filter((x) => x !== null);
+    $('a3').textContent = wind ? `Strongest gust, past ${split / 24} days` : 'Past 24 hours';
+    if (!known.length || s.main[g] === null) { $('b3').textContent = '–'; $('c3').textContent = 'not known here'; }
+    else if (wind) { amount('b3', s.main[g]); $('c3').textContent = `${at(g)}, estimated`; }
+    else { $('b3').textContent = `${whole(Math.min(...known))} to ${whole(Math.max(...known))}${u.name}`; $('c3').textContent = 'estimated from weather stations'; }
+    $('d3').textContent = mean === null ? '' : `day-ahead forecast${wind ? ' of gusts' : ''} off by ${mean}${wind ? ` ${u.name}` : u.name} on average`;
   }
   // The rain of the same hours, where it is known
   const shift = Math.round((start - shown.start) / HOUR), known = !shown.moved || take(), of = (row) => Array.from({ length: n }, (_, k) => (known ? row[k + shift] : null) ?? null);
   const rain = of(shown.rain), snow = of(shown.snow), most = Math.max(0, ...rain.map((x) => x ?? 0));
   const wet = (k) => (rain[k] === null ? [] : [[rainUnit.fmt(rain[k]), rainUnit.shows(snow[k] ?? 0) ? `rain and snow in the hour before, ${rainUnit.fmt(snow[k])} of it snow` : 'rain in the hour before']]);
-  $('svg').setAttribute('aria-label', `${wind ? 'Wind and gusts' : 'Temperature'} hour by hour. ${[0, 1, 2].map((k) => `${$('a' + k).textContent}: ${$('b' + k).firstChild.textContent}, ${$('c' + k).textContent}.`).join(' ')} Use the arrow keys, or the table below.`);
+  $('svg').setAttribute('aria-label', `${wind ? 'Wind and gusts' : 'Temperature'} hour by hour. ${[0, 1, 2].map((k) => `${$('a' + k).textContent}: ${$('b' + k).firstChild.textContent}, ${$('c' + k).textContent}.`).join(' ')} ${split ? `${$('a3').textContent}: ${$('b3').textContent}.` : ''} Use the arrow keys, or the table below.`);
   peaks.moving = moving; peaks.time = performance.now();
   head = drawLines($('svg'), $('tip'), {
     least: peaks, name: layer + unit, title: wind ? 'Gusts and wind' : 'Temperature', start, unit: u.name, fmt: wind ? whole : u.fmt, low: wind, floor: wind ? (unit === 'in' ? 20 : 30) : unit === 'in' ? 20 : 10,
-    lines: [{ values: s.main, kind: 'main' }, ...(wind ? [{ values: s.second, kind: 'second' }] : [])], from: s.from, peak,
+    split, was: s.was, lines: [{ values: s.main, kind: 'main' }, ...(wind ? [{ values: s.second, kind: 'second' }] : [])], from: s.from, peak,
     level: wind ? null : { value: unit === 'in' ? 32 : 0, label: 'Freezing' }, rain, snow, strip: most > 0 ? `Rain and snow${snow.some((x) => rainUnit.shows(x ?? 0)) ? ' (purple)' : ''}, heaviest hour ${rainUnit.fmt(most)}` : 'Rain and snow: none',
-    tips: (k) => (wind ? [[u.fmt(s.main[k]), 'gusts'], [u.fmt(s.second[k]), `wind from the ${POINTS[s.from[k]]}`], ...wet(k)] : [[`${whole(s.main[k])}${u.name}`, 'forecast'], ...wet(k)]), now, onpick: pick,
+    tips: (k) => {
+      const is = k < split ? 'estimated' : 'forecast', said = s.was?.[k] ?? null, old = said === null ? [] : [[wind ? u.fmt(said) : `${whole(said)}${u.name}`, `day-ahead forecast${wind ? ' of gusts' : ''}`]];
+      if (s.main[k] === null) return [['–', 'missing'], ...old, ...wet(k)];
+      return wind ? [[u.fmt(s.main[k]), `gusts, ${is}`], [u.fmt(s.second[k]), `wind from the ${POINTS[s.from[k]]}`], ...old, ...wet(k)] : [[`${whole(s.main[k])}${u.name}`, is], ...old, ...wet(k)];
+    }, now, onpick: pick,
   });
   if (!moving) {
-    const names = wind ? [`Gusts (${u.name})`, `Wind (${u.name})`, 'From the', `Rain and snow (${rainUnit.name})`] : [`Temperature (${u.name})`, `Rain and snow (${rainUnit.name})`];
-    ['th1', 'ths', 'th2', 'th3'].forEach((id, k) => { $(id).hidden = !names[k]; $(id).textContent = names[k] ?? ''; });
-    $('rows').replaceChildren(...s.main.map((x, k) => {
+    const names = [...(wind ? [`Gusts (${u.name})`, `Wind (${u.name})`, 'From the'] : [`Temperature (${u.name})`]), `Rain and snow (${rainUnit.name})`, ...(s.was ? [`Day-ahead forecast${wind ? ' of gusts' : ''} (${u.name})`] : [])];
+    ['th1', 'ths', 'th2', 'th3', 'th4'].forEach((id, k) => { $(id).hidden = !names[k]; $(id).textContent = names[k] ?? ''; });
+    const num = (x) => (x === null ? '–' : whole(x)), rows = s.main.map((x, k) => {
       const tr = document.createElement('tr'), th = document.createElement('th'); th.scope = 'row'; th.textContent = at(k); tr.append(th);
       const wetness = rain[k] === null ? '–' : rainUnit.fmt(rain[k]).split(' ')[0];
-      for (const v of wind ? [whole(x), whole(s.second[k]), POINTS[s.from[k]], wetness] : [whole(x), wetness]) { const td = document.createElement('td'); td.textContent = v; tr.append(td); }
+      for (const v of [num(x), ...(wind ? [num(s.second[k]), POINTS[s.from[k]] ?? '–'] : []), wetness, ...(s.was && k < split ? [num(s.was[k])] : [])]) { const td = document.createElement('td'); td.textContent = v; tr.append(td); }
       return tr;
-    }));
+    });
+    $('rows').replaceChildren(...(split ? [group('Estimated'), ...rows.slice(0, split), group('Forecast'), ...rows.slice(split)] : rows));
   }
   renderHour();
 }
 
 function renderLayerHour() {
-  const s = series(), set = info?.[layer], a = axis(), { start, n } = a, m = mode(), u = MORE[layer][unit], k = Math.min(n, +$('hour').value) - 1, i = soonest(a), wind = layer === 'wind';
+  const s = series(), set = info?.[layer], a = axis(), { start, n, split, shift } = a, m = mode(), u = MORE[layer][unit], k = Math.min(n, +$('hour').value) - 1, i = soonest(a), wind = layer === 'wind';
   const write = (x) => (wind ? u.fmt(x) : `${whole(x)}${u.name}`), each = byHour();
   head?.(s && each ? k : null);
   let title, here = s ? '' : 'Loading…';
-  if (each) { title = instant(start, k); if (s) here = wind ? `gusts ${write(s.main[k])}, wind ${write(s.second[k])} from the ${POINTS[s.from[k]]}` : write(s.main[k]); }
+  const gone = each && k < split, said = gone ? s?.was?.[k] ?? null : null, old = gone && !!set.was && !set.was.failed && document.querySelector('#source input:checked').value === 'was';
+  $('source').classList.toggle('off', !gone);
+  if (each) {
+    title = `${instant(start, k)}${split ? (gone ? ', estimated' : ', forecast') : ''}`;
+    if (s) here = s.main[k] === null ? 'missing' : wind ? `gusts ${write(s.main[k])}, wind ${write(s.second[k])} from the ${POINTS[s.from[k]]}` : write(s.main[k]);
+  }
   else {
     const q = s && ends(s.main, i, n, m === 'min' ? -1 : 1);
     title = `${wind ? 'Strongest gust' : m === 'min' ? 'Lowest' : 'Highest'} from ${instant(start, i)} to ${instant(start, n - 1)}`; if (s) here = `${write(s.main[q])} here, ${instant(start, q)}`;
   }
-  $('hour').setAttribute('aria-valuetext', each ? `${title}, ${here}` : title); $('hourname').textContent = title; $('here').textContent = here; $('then').textContent = '';
+  $('hour').setAttribute('aria-valuetext', each ? `${title}, ${here}` : title); $('hourname').textContent = title; $('here').textContent = here; $('then').textContent = said === null ? '' : `Day-ahead: ${wind ? `gusts ${write(said)}, wind ${write(s.wasSecond[k])}` : write(said)}`;
   const view = mapView(shown.grid, shown.place.lat, shown.place.lon, half), { box } = view, what = wind ? (m === 'speed' ? 'speed' : 'gust') : 'temperature', how = each ? 'hour' : m === 'min' ? 'min' : 'max';
   let note = shown.baseFailed ? 'Roads and borders could not be loaded.' : '';
-  const get = (w) => fieldNow(shown.grid, set, layer, w, how, each ? k : i, box, arrived), got = set && !set.failed ? get(what) : null;
+  const of = old ? set.was : gone ? before() : set, then = of === set ? arrived : arrivedOf(of);
+  const get = (w) => fieldNow(shown.grid, of, layer, w, how, gone ? k : Math.max(0, (each ? k : i) - shift), box, then), got = set && !set.failed ? get(what) : null;
+  if (playing && gone) fieldNow(shown.grid, set, layer, what, 'hour', 0, box, arrived); // the forecast comes next
   $('map').classList.toggle('old', !got);
   if (!got) note = `The ${layer} could not be loaded. Press Show to try again.`;
   else {
-    drawMap($('map'), $('legend'), { view, half, moving, layer, values: got.values, from: wind && each ? get('from').values : null, box, base: shown.base || NONE, grid: shown.grid, unit });
-    if (!got.whole && !note) note = 'Loading the map…';
+    const gaps = drawMap($('map'), $('legend'), { view, half, moving, layer, values: got.values, from: wind && each ? get('from').values : null, box, base: shown.base || NONE, grid: shown.grid, unit });
+    if (!note) note = !got.whole ? 'Loading the map…' : gaps ? 'Gray: missing.' : '';
   }
   if (!set || set.failed) $('here').textContent = 'not available';
-  $('map').setAttribute('aria-label', `Map of the ${wind ? (what === 'speed' ? 'wind' : 'gusts') : 'temperature'} within about ${Math.round(half * 3)} km. The arrow keys move it. ${title}. At the marker: ${here}.`);
+  $('map').setAttribute('aria-label', `Map of the ${wind ? (what === 'speed' ? 'wind' : 'gusts') : 'temperature'} within about ${Math.round(half * 3)} km. The arrow keys move it. ${title}. At the marker: ${here}. ${$('then').textContent}${old ? '. The map shows the day-ahead forecast.' : ''}`);
   $('mapnote').textContent = note;
 }
 
@@ -364,7 +403,10 @@ function setLayer(l) {
   play(false); layer = l; document.documentElement.dataset.layer = l; const rain = l === 'rain';
   for (const id of ['tiles', 'mode']) $(id).hidden = !rain;
   for (const id of ['cards', 'mode2']) $(id).hidden = rain;
-  $('windkey').hidden = l !== 'wind'; if (!rain) { $('key').hidden = $('source').hidden = true; }
+  $('key2').hidden = rain; if (!rain) $('key').hidden = true;
+  for (const e of document.querySelectorAll('.windy')) e.hidden = l !== 'wind';
+  const of = l === 'wind' ? 'Gusts, ' : ''; for (const [id, text] of [['nearkey', 'estimated from weather stations'], ['aheadkey', 'forecast']]) $(id).lastChild.textContent = of ? of + text : text[0].toUpperCase() + text.slice(1);
+  $('sourcename').textContent = rain ? 'Measured' : 'Estimated';
   $('maptitle').textContent = `${{ rain: 'Rain and snow', temperature: 'Temperature', wind: 'Wind' }[l]} around this place`;
   if (!rain) $('mode2').replaceChildren($('mode2').firstElementChild, ...MAPS[l].map(([value, text]) => {
     const label = document.createElement('label'), input = document.createElement('input'), span = document.createElement('span');
@@ -380,8 +422,8 @@ function offered() {
 // The title goes with the switch, already while it is dragged
 const TITLES = {
   rain: ['Rain', 'Hour by hour: what fell and what is forecast'],
-  temperature: ['Temperature', 'Hour by hour: how warm or cold it will get'],
-  wind: ['Wind', 'Hour by hour: how hard it will blow, and from where'],
+  temperature: ['Temperature', 'Hour by hour: how warm or cold it was and will get'],
+  wind: ['Wind', 'Hour by hour: how hard it blew and will blow, and from where'],
 };
 function entitle(l) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -471,6 +513,7 @@ function readDirect(id, place) {
   worker.postMessage({ id, run: typeof direct === 'string' ? direct : null, half: FAR, ...place });
 }
 
+const group = (text) => { const tr = document.createElement('tr'), th = document.createElement('th'); th.colSpan = 6; th.scope = 'rowgroup'; th.className = 'group'; th.textContent = text; tr.append(th); return tr; }; // in the table
 let hourAt = null; // the time the player is at, kept when the row of hours changes
 function whereabouts() {
   const { place } = shown, deg = (x, pos, neg) => `${Math.abs(x).toFixed(3).replace(/0$/, '')}°\u00a0${x < 0 ? neg : pos}`;
@@ -484,7 +527,7 @@ function render() {
   $('result').hidden = false; $('result').classList.remove('old', 'wait');
   whereabouts();
   if (layer !== 'rain') { renderLayer(); return; }
-  $('ths').hidden = $('th2').hidden = false;
+  $('ths').hidden = $('th2').hidden = false; $('th4').hidden = true;
   $('run').textContent = `Forecast started ${when(run.start, { timeZoneName: 'short' })} (${new Date(run.start).getUTCHours().toString().padStart(2, '0')} UTC). ${split ? `Rain measured up to ${when(start + split * HOUR)}.` : 'The measured rain could not be loaded.'} Model point ${point.km.toFixed(1)} km from here.`;
 
   const amount = (dd, mm) => { const s = document.createElement('small'); s.textContent = ` ${other.fmt(mm)}`; dd.replaceChildren(u.fmt(mm), s); };
@@ -518,7 +561,6 @@ function render() {
   if (moving) { renderHour(); return; } // the table follows when the map rests
   $('th1').textContent = `Rain and snow (${u.name})`; $('ths').textContent = `Snow (${u.name})`; $('th2').textContent = `Total (${u.name})`; $('th3').textContent = `Day-ahead forecast (${u.name})`;
   const cell = (mm) => (mm === null ? '–' : u.fmt(mm).split(' ')[0]);
-  const group = (text) => { const tr = document.createElement('tr'), th = document.createElement('th'); th.colSpan = 5; th.scope = 'rowgroup'; th.className = 'group'; th.textContent = text; tr.append(th); return tr; };
   const rows = rain.map((r, k) => {
     const tr = document.createElement('tr'), th = document.createElement('th'); th.scope = 'row'; th.textContent = hourName(start, k); tr.append(th);
     for (const v of shown.was && k < split ? [r, shown.snow[k], total[k], shown.was[k]] : [r, shown.snow[k], total[k]]) { const td = document.createElement('td'); td.textContent = cell(v); tr.append(td); }

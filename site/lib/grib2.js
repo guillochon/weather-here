@@ -1,4 +1,4 @@
-// A small GRIB2 reader: just what NOAA's RRFS rain messages use.
+// A small GRIB2 reader: just what NOAA's RRFS and RTMA messages use.
 // Grid: Lambert conformal (template 3.30), rows west to east, south to north.
 // Packing: simple (5.0) and complex with spatial differencing (5.3).
 
@@ -52,14 +52,14 @@ export function decode(bytes) {
 function readGrid(v, o) {
   if (v.getUint16(o + 12) !== 30) throw new Error('GRIB: not a Lambert grid');
   const shape = v.getUint8(o + 14), scan = v.getUint8(o + 64);
-  if (shape !== 6) throw new Error('GRIB: unexpected Earth shape');
+  if (shape !== 6 && (shape !== 1 || v.getUint8(o + 15))) throw new Error('GRIB: unexpected Earth shape'); // 1: a sphere of the radius given, in whole meters
   if (scan !== 64) throw new Error('GRIB: unexpected scanning order');
   const deg = (p) => s32(v, o + p) / 1e6;
   return {
     nx: v.getUint32(o + 30), ny: v.getUint32(o + 34),
     lat1: deg(38), lon1: deg(42), lov: deg(51),
     dx: v.getUint32(o + 55) / 1e3, dy: v.getUint32(o + 59) / 1e3,
-    latin1: deg(65), latin2: deg(69), radius: 6371229,
+    latin1: deg(65), latin2: deg(69), radius: shape === 1 ? v.getUint32(o + 16) : 6371229,
   };
 }
 

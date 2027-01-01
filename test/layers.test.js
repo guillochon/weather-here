@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pack, unpack, windFrom, seriesNow, fieldNow } from '../site/lib/layers.js';
+import { pack, unpack, MISSED, windFrom, seriesNow, fieldNow } from '../site/lib/layers.js';
 import { steps, turns, reach } from '../site/lines.js';
 import { layerOf, withLayer, fromHash, toHash } from '../site/lib/link.js';
 import { gzipSync } from 'node:zlib';
@@ -9,6 +9,10 @@ test('tiles of temperature and wind survive packing', () => {
   const w = 7, h = 5, slots = [0, 1, 2].map((s) => Int16Array.from({ length: w * h }, (_, i) => -230 + s * 200 + ((i * 37 + s) % 120)));
   const b = pack(slots, w, h); assert.deepEqual([...unpack(b.buffer, 3, w, h)], slots.flatMap((s) => [...s]));
   assert.throws(() => pack([Int16Array.from([0, 200])], 2, 1)); assert.throws(() => unpack(b.buffer, 2, w, h));
+});
+test('missing numbers survive packing', () => {
+  const M = MISSED, all = [[M, 250, 251, 249, M, 260, M, M, M, 255, 256, 250], [1, 2, 3, M, M, M, 4, 5, 6, 7, 8, 9], Array(12).fill(M)].map((a) => Int16Array.from(a));
+  assert.deepEqual([...unpack(pack(all, 3, 4).buffer, 3, 3, 4)], all.flatMap((s) => [...s]));
 });
 test('the wind is named by where it comes from', () => {
   assert.equal(windFrom(0, -5, 1, 0), 0); assert.equal(windFrom(-5, 0, 1, 0), 4); assert.equal(windFrom(0, 5, 1, 0), 8); assert.equal(windFrom(5, 0, 1, 0), 12);

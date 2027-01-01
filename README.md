@@ -2,7 +2,7 @@
 
 **<https://guillochon.github.io/weather-here/>**
 
-A page that shows the rain and snow at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. It also shows the forecast of temperature and wind. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges.
+A page that shows the rain and snow at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. It shows temperature and wind in the same way. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges; the past temperature and wind are from NOAA's RTMA (Real-Time Mesoscale Analysis), an estimate from weather stations.
 
 This is not an official forecast. It is one model's raw output. For forecasts and warnings, go to the [National Weather Service](https://www.weather.gov/).
 
@@ -34,7 +34,9 @@ The price is that the page depends on the schedule. If a newer whole run is due 
 
 The map shows the rain within about 75 km (150 km when zoomed out), for the past three days, for what is still to come, for each hour, or adding up, drawn from the same tiles. The play button steps through the hours, and one tracking line moves through both charts with the map. Clicking or dragging on a chart moves the line there. Dragging the map moves the place, and the charts follow from the tiles already loaded; the wheel or a pinch zooms, and scrolling sideways moves the map.
 
-The switch at the top changes the page from rain to temperature or wind. Both come from the same files of the main forecast: the air at 2 m (`TMP`), the wind at 10 m (`UGRD`, `VGRD`) and the gusts (`GUST`), at each full hour. They are forecasts only, also for the hours since the run started, and have no range. The wind in the files is along the rows and columns of the grid; `scripts/build-tiles.mjs` turns it to true north. Temperature is kept in steps of 0.25 °C, wind and gusts in steps of 0.5 m/s, and the direction in sixteenths of a turn. These fields are far less smooth than rain: about 500 MB are read for each run, and the finished tiles (45 MB and 110 MB) are kept in the Action's cache instead of the downloads. The browser loads them only when one of the two is chosen, about 60 kB and 140 kB for a tile. If they cannot be made, the rain is published without them and the switch does not offer them.
+The switch at the top changes the page from rain to temperature or wind. Both come from the same files of the main forecast: the air at 2 m (`TMP`), the wind at 10 m (`UGRD`, `VGRD`) and the gusts (`GUST`), at each full hour. They have no range. The wind in the files is along the rows and columns of the grid; `scripts/build-tiles.mjs` turns it to true north. Temperature is kept in steps of 0.25 °C, wind and gusts in steps of 0.5 m/s, and the direction in sixteenths of a turn. These fields are far less smooth than rain: about 500 MB are read for each run, and the finished tiles (45 MB and 110 MB) are kept in the Action's cache instead of the downloads. The browser loads them only when one of the two is chosen, about 60 kB and 140 kB for a tile. If they cannot be made, the rain is published without them and the switch does not offer them.
+
+Their past three days are from RTMA, in the open bucket `noaa-rtma-pds`: every hour a short forecast is corrected with weather stations, on a 2.5 km grid. It is out about 50 minutes after the hour, so it ends an hour or so before the measured rain does. `scripts/rtma.mjs` takes the nearest RTMA point for each forecast point; the far northeast corner of the map, at sea, is outside RTMA and stays empty. What had been forecast a day ahead for those hours comes from the older runs, chosen as for the rain. About 23 MB are read for each new hour and 150 MB for each new run. The estimates and the forecast are two products, so the line is broken between them and can jump. The two sets of past tiles are about as large as those of the forecast; the whole site is then about 500 MB, half of what GitHub Pages allows.
 
 Roads, coasts, borders and towns are in `site/base/`, cut into the same tiles, so no map service is used. `scripts/build-basemap.mjs` makes them from the US Census Bureau's TIGER/Line primary and secondary roads (2024) and county boundaries (2023), and from [Natural Earth](https://www.naturalearthdata.com/) for Canada, Mexico and the lakes; these are in the public domain. The coastline is from [OpenStreetMap](https://www.openstreetmap.org/copyright), prepared by [osmdata.openstreetmap.de](https://osmdata.openstreetmap.de/), because the Census outlines treat bays such as San Diego Bay as land. It is simplified, without piers and narrow slips, and stays under the [ODbL](https://opendatacommons.org/licenses/odbl/). Towns are from [GeoNames](https://www.geonames.org/) (CC BY 4.0).
 
@@ -57,6 +59,8 @@ The browser is asked for a location only when the crosshair button is pressed. T
 - `scripts/compare_range.py` checks the ranges against eccodes at seven places, for every hour.
 - `scripts/compare_snow.py` checks the snow against eccodes at every point of the map, for some hours of each kind. That shows it is worked out as described, not that the split of the measured rain is right.
 - `scripts/compare_more.py` checks temperature, wind and gusts against eccodes at every point of the map for four hours. It works out true north from the latitudes and longitudes eccodes gives, not from the page's own projection.
+- `scripts/compare_before.py` does the same for the past temperature and wind and their day-ahead forecasts, at 400 points and four hours, and looks for the nearest RTMA point itself.
+- RTMA is an estimate too: good near weather stations, less sure in the mountains, where they are few.
 - MRMS is an estimate. It is less sure where mountains block the radars, and the far corners of the map are out of reach (gray).
 - The amounts include melted snow, and the range of six forecasts is of rain and snow together.
 
@@ -64,13 +68,14 @@ The browser is asked for a location only when the crosshair button is pressed. T
 
 ```
 npm test
-npm run tiles                       # downloads about 700 MB the first time, writes site/data/
+npm run tiles                       # downloads about 3 GB the first time, writes site/data/
 python -m http.server -d site 8000
 python scripts/compare.py           # needs: pip install eccodes numpy
 python scripts/compare_past.py
 python scripts/compare_was.py
 python scripts/compare_snow.py
 python scripts/compare_more.py
+python scripts/compare_before.py
 python scripts/compare_range.py        # uses what npm run tiles left in cache/
 ```
 

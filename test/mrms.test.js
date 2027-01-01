@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
 import { png, mrmsUrl, snowShare, UNKNOWN } from '../scripts/mrms.mjs';
+import { onto as estimateOnto } from '../scripts/rtma.mjs';
+import { fromGrid, nearest } from '../site/lib/grid.js';
 
 // A 16-bit gray PNG whose rows use each of the five filters in turn
 function make(w, h, value) {
@@ -37,4 +39,13 @@ test('the share of snow counts only cells with rain or snow', () => {
   assert.deepEqual([...snowShare(grid, [m(all(3)), m(all(0))])], [UNKNOWN]);
   assert.deepEqual([...snowShare(grid, [m(some), m(all(3))])], [100]);
   assert.deepEqual([...snowShare(grid, [m(some), m(all(6))])], [Math.round(10 / 11 * 200)]);
+});
+test('each forecast point gets the nearest point of RTMA, and knows when it lies outside', () => {
+  const g = { nx: 2345, ny: 1597, lat1: 19.228976, lon1: 233.723448, lov: 265, dx: 2539.703, dy: 2539.703, latin1: 25, latin2: 25, radius: 6371200 };
+  const grid = { nx: 1799, ny: 1059, lat1: 21.138123, lon1: 237.280472, lov: 262.5, dx: 3000, dy: 3000, latin1: 38.5, latin2: 38.5, radius: 6371229 }, w = estimateOnto(grid, g);
+  for (const [lat, lon] of [[32.72, -117.16], [39.74, -104.98], [44.8, -68.77]]) {
+    const k = nearest(grid, lat, lon).index, a = fromGrid(g, w.at[k] % g.nx, Math.floor(w.at[k] / g.nx)), b = fromGrid(grid, k % grid.nx, Math.floor(k / grid.nx));
+    assert.equal(w.outside[k], 0); assert.ok(Math.hypot((a.lat - b.lat) * 111.2, (a.lon - b.lon) * 111.2 * Math.cos(lat * Math.PI / 180)) < 1.81);
+  }
+  assert.equal(w.outside[0], 0); assert.equal(w.outside.at(-1), 1); // the northeast corner, off Newfoundland
 });
