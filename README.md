@@ -2,7 +2,7 @@
 
 **<https://guillochon.github.io/weather-here/>**
 
-A page that shows the rain and snow at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges.
+A page that shows the rain and snow at one place, hour by hour and as a running total: what fell in the last three days and what is expected in the next few. It also shows the forecast of temperature and wind. The forecast is from NOAA's 3 km model, the RRFS (Rapid Refresh Forecast System); the measured rain is from NOAA's MRMS (Multi-Radar Multi-Sensor), an estimate from radar and rain gauges.
 
 This is not an official forecast. It is one model's raw output. For forecasts and warnings, go to the [National Weather Service](https://www.weather.gov/).
 
