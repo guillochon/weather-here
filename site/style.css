@@ -82,6 +82,7 @@ svg#svg:focus:not(:focus-visible) { outline: none; }
 #svg .value { font-size: 12px; }
 #svg .grid { stroke: var(--grid); }
 #svg .day, #svg .hour { stroke: var(--axis); }
+#svg .day { stroke-width: 1.75; }
 #svg .hour { stroke-width: .5; }
 #svg .axis { stroke: var(--axis); }
 #svg .bar { fill: var(--series); }
