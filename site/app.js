@@ -377,10 +377,25 @@ function offered() {
   layers.allow((l) => l === 'rain' || !!info?.[l]);
   if (layer !== 'rain' && !info?.[layer]) { setLayer('rain'); layers.set('rain', false); }
 }
+// The title goes with the switch, already while it is dragged
+const TITLES = {
+  rain: ['Rain', 'Hour by hour: what fell and what is forecast'],
+  temperature: ['Temperature', 'Hour by hour: how warm or cold it will get'],
+  wind: ['Wind', 'Hour by hour: how hard it will blow, and from where'],
+};
+function entitle(l) {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const [k, id] of ['word', 'tagline'].entries()) {
+    const e = $(id); for (const a of e.getAnimations()) a.cancel();
+    e.textContent = TITLES[l][k];
+    if (!calm) e.animate([{ opacity: 0, transform: 'translateY(.45em)', filter: 'blur(3px)' }, { opacity: 1, transform: 'none', filter: 'none' }], { duration: 320, delay: 60 * k, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
+  }
+  document.title = `${TITLES[l][0]} here`;
+}
 const layers = layerSwitch($('layers'), (l) => {
   setLayer(l); history.replaceState(null, '', withLayer(location.hash, l) || location.pathname + location.search);
   requestAnimationFrame(() => setTimeout(render)); // the switch moves first
-});
+}, entitle);
 
 // Playing: four hours a second
 let playing = 0, last = 0;

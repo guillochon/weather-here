@@ -18,6 +18,10 @@ body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.45 sy
 header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 main { max-width: 860px; margin: 0 auto; padding: 20px 16px 40px; }
 h1 { font-size: 26px; margin: 0; }
+#word, #tagline { display: inline-block; }
+#units span { padding: 0 12px; }
+h1 { white-space: nowrap; } header > div { min-width: 0; }
+@media (max-width: 480px) { h1 { font-size: 23px; line-height: 38px; } #tagline { min-height: 2.9em; } #units span { padding: 0 9px; } }
 h2 { font-size: 18px; margin: 0; }
 p { margin: 0; }
 .sub { color: var(--ink2); font-size: 14px; }
@@ -97,7 +101,7 @@ fieldset input:focus-visible + span { outline: 2px solid var(--series); outline-
 @media (prefers-reduced-motion: reduce) { .scene *, #thumb, .scene, #layers span svg { animation: none !important; transition: none !important; } .scene.rain g > * { transform: translate(-10px, 36px); } .scene.rain .d1 { transform: translate(-14px, 52px); } .scene.rain .d2 { transform: translate(-5px, 20px); } }
 @media (forced-colors: active) { #layers input:checked + span { outline: 3px solid Highlight; border-radius: 25px; } }
 
-#units span { padding: 0 12px; }
+
 #status { font-size: 15px; }
 #status:empty { display: none; }
 #status.bad::before { content: "⚠ "; }

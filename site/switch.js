@@ -1,8 +1,9 @@
 // The switch between rain, temperature and wind: radio buttons under a pill that slides, can be dragged, and changes color on the way.
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
-/** box: the fieldset, with one label for each choice and #thumb, which holds a .scene for each. then(value) is called after a choice. */
-export function layerSwitch(box, then) {
+/** box: the fieldset, with one label for each choice and #thumb, which holds a .scene for each. then(value) is called after a choice,
+ * passing(value) whenever the pill comes nearest to another one, also while it is dragged. */
+export function layerSwitch(box, then, passing) {
   const thumb = box.querySelector('#thumb'), inputs = [...box.querySelectorAll('input')], scenes = [...thumb.querySelectorAll('.scene')], last = inputs.length - 1;
   let at = 0, drag = null;
   const near = () => Math.round(at);
@@ -10,7 +11,7 @@ export function layerSwitch(box, then) {
   const put = (x) => {
     at = x; thumb.style.transform = `translateX(${x * 100}%)`;
     scenes.forEach((s, k) => { s.style.opacity = k ? Math.max(0, Math.min(1, x - k + 1)) : 1; });
-    box.dataset.near = inputs[near()].value;
+    const { value } = inputs[near()]; if (box.dataset.near !== value) { box.dataset.near = value; passing(value); }
   };
   const go = (k, quiet) => {
     const far = Math.abs(k - at); put(k);
